@@ -363,9 +363,16 @@ export const ReviewOverlayApp: React.FC = () => {
               {q.meaningVi}
             </div>
             {!isCapsule && (
-              <div className="text-[10.5px] italic text-[var(--text-secondary)] truncate">
-                {q.exampleEn}
-              </div>
+              <>
+                <div className="text-[10.5px] italic text-[var(--text-secondary)] truncate">
+                  {q.exampleEn}
+                </div>
+                {q.exampleVi && (
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    → {q.exampleVi}
+                  </div>
+                )}
+              </>
             )}
           </div>
           <div className="grid grid-cols-4 gap-1">

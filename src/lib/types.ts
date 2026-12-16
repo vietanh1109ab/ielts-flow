@@ -164,12 +164,14 @@ export interface WordCardDto {
   ipaUs: string;
   meaningVi: string;
   exampleEn: string;
+  exampleVi: string;
   collocation: string;
   stage: string;
   cefrRef: string;
   topic: string;
   isFavorite: boolean;
   status: string;
+  quizCorrectCount: number;
 }
 
 export interface AudioCapabilityStatus {
@@ -223,6 +225,7 @@ export interface ReviewQuestionDto {
   promptSub: string | null;
   options: ReviewOptionDto[];
   exampleEn: string;
+  exampleVi: string;
   lemma: string;
   pos: string;
   itemType: string;
@@ -305,6 +308,7 @@ export interface LibraryWordRow {
   meaningVi: string;
   meaningViDetail: string;
   exampleEn: string;
+  exampleVi: string;
   collocation: string;
   stage: string;
   cefrRef: string;
@@ -318,6 +322,7 @@ export interface LibraryWordRow {
   difficulty: number;
   reps: number;
   lapses: number;
+  quizCorrectCount: number;
   recognitionScore: number;
   productionScore: number;
   dueAtEpoch: number;
@@ -338,6 +343,7 @@ export interface UpsertWordInput {
   meaningVi: string;
   meaningViDetail: string;
   exampleEn: string;
+  exampleVi?: string;
   collocation: string;
   stage: string;
   cefrRef: string;

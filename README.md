@@ -32,13 +32,14 @@
   7. Tự nhớ & Lật đáp án (4 mức đánh giá FSRS)
 - Bỏ qua / Hoãn (`Alt+S`) không bị tính sai; trả lời sai giữ phản hồi đáp án đúng `2.4 giây` để ghi nhớ ngay; tự ẩn sau 25 giây.
 
-### 3. Smart Learning Engine & Kho từ 4,197 mục IELTS chuẩn Oxford
-- **FSRS-6 (Free Spaced Repetition Scheduler)** kết hợp kiểm tra phản xạ, bảo vệ backlog (tự giảm từ mới khi nợ ôn tăng) và phân tách điểm nhận diện (*recognition*) vs chủ động (*production*).
-- **4,197 mục học đã qua kiểm duyệt an toàn học thuật/công sở** từ nguồn mở hợp pháp (NGSL, NAWL, CEFR-J, Octanove C1/C2, FVDP, `ipa-dict`, **Tatoeba CC BY 2.0**):
+### 3. Smart Learning Engine & Kho từ 4,197 mục IELTS chuẩn Oxford (Mặc định lọc B2 quay đầu)
+- **FSRS-6 (Free Spaced Repetition Scheduler)** kết hợp **quy tắc ghi nhớ chặt chẽ 3/3**: chỉ đánh dấu một từ là **Đã nhớ (Thành thạo)** sau khi người dùng trả lời đúng **3 lần trắc nghiệm Active Recall** trên từ đó (hiển thị tiến độ trực tiếp `Nhớ 0/3` → `1/3` → `2/3` → `✓ Đã nhớ 3/3`), bảo vệ backlog và phân tách điểm nhận diện (*recognition*) vs chủ động (*production*).
+- **Chế độ từ mới linh hoạt mỗi ngày:** `8 từ` (Nhẹ nhàng) · `16 từ` (Cân bằng — mặc định) · `24 từ` (Tăng tốc) · **Tự nhập tay (`1–100` từ/ngày)**.
+- **4,197 mục học đã qua kiểm duyệt an toàn học thuật/công sở** từ nguồn mở hợp pháp (NGSL, NAWL, CEFR-J, Octanove C1/C2, FVDP, `ipa-dict`, **Tatoeba CC BY 2.0**) — mặc định giới hạn **B2 quay đầu (`2,569` mục A1–B2)** và có thể bật đầy đủ đến C2 bất cứ lúc nào:
   - **2,728 từ đơn** + **920 collocations** + **340 phrasal verbs** + **209 academic chunks**
-  - **100% câu ví dụ tự nhiên từ người thật (0 câu mẫu rập khuôn)**, chuẩn IPA Oxford RP kèm weak forms cho cụm từ, lọc tuyệt đối nội dung nhạy cảm/NSFW.
+  - **100% câu ví dụ tự nhiên kèm bản dịch nghĩa tiếng Việt chuẩn ngữ cảnh (4,197/4,197 câu)**, chuẩn IPA Oxford RP kèm weak forms cho cụm từ, lọc tuyệt đối nội dung nhạy cảm/NSFW.
   - Chia 4 giai đoạn (*Foundation, Intermediate, Academic, Advanced*) và 12 chủ đề IELTS.
-- **Phát âm Anh-Anh (UK) & Anh-Mỹ (US) 100% Offline:** Cache WAV cục bộ → **Piper Neural TTS** (tải 1 chạm ngay trong Settings) → Windows WinRT Speech.
+- **Phát âm Anh-Anh (UK) & Anh-Mỹ (US) 100% Offline + Tự động đọc mỗi khi đổi từ (`Alt+3` đọc lại ngay):** Cache WAV cục bộ → **Piper Neural TTS** (tải 1 chạm ngay trong Settings) → Windows WinRT Speech.
 
 ### 4. Control Center (Dashboard & Quản lý)
 - Mở từ System Tray (`★ Mở Control Center`), tự giải phóng 100% RAM WebView2 khi đóng cửa sổ (*Destroy-on-Close*).
@@ -74,7 +75,7 @@
 ## Cài đặt & Sử dụng trên Windows 11
 
 ### Cách 1: Dùng bộ cài đặt Windows (Khuyên dùng)
-1. Chạy tệp cài đặt `IELTS Flow_1.2.1_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
+1. Chạy tệp cài đặt `IELTS Flow_1.2.2_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
 2. Cài đặt theo chế độ người dùng hiện tại (*Current User* — không yêu cầu quyền Administrator).
 3. Mở **IELTS Flow** từ Start Menu; biểu tượng nằm trên **System Tray** (khay hệ thống góc dưới phải).
 

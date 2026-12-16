@@ -4,7 +4,7 @@ use crate::db::migrations::DbError;
 use crate::db::pack_repo::query_eligible_word_ids;
 use crate::learning::fsrs_engine::{
     effective_daily_new_cap, schedule_review, FsrsCardState, FsrsRating, FsrsScheduleResult,
-    DEFAULT_DESIRED_RETENTION, DEFAULT_FSRS6_WEIGHTS,
+    DEFAULT_DESIRED_RETENTION, DEFAULT_FSRS6_WEIGHTS, MASTERY_REQUIRED_CORRECT_QUIZZES,
 };
 use crate::learning::modes::LearningModeConfig;
 use crate::overlay::config::WordCardDto;
@@ -211,7 +211,7 @@ pub fn record_active_review(
         [word_id],
     )?;
 
-    let (status, stability, difficulty, reps, lapses, last_rev, recog, prod): (
+    let (status, stability, difficulty, reps, lapses, last_rev, recog, prod, quiz_correct): (
         String,
         f64,
         f64,
@@ -220,9 +220,10 @@ pub fn record_active_review(
         i64,
         f64,
         f64,
+        i64,
     ) = conn.query_row(
         "SELECT status, stability, difficulty, reps, lapses, last_review_epoch,
-                recognition_score, production_score
+                recognition_score, production_score, COALESCE(quiz_correct_count, 0)
          FROM user_word_state WHERE word_id = ?1",
         [word_id],
         |r| {
@@ -235,6 +236,7 @@ pub fn record_active_review(
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
+                r.get(8)?,
             ))
         },
     )?;
@@ -292,7 +294,7 @@ pub fn record_active_review(
         ),
     };
 
-    let result = schedule_review(
+    let mut result = schedule_review(
         card,
         effective_rating,
         elapsed_days,
@@ -300,6 +302,33 @@ pub fn record_active_review(
         DEFAULT_DESIRED_RETENTION,
         &DEFAULT_FSRS6_WEIGHTS,
     );
+
+    // Strict 3-correct-quiz mastery rule:
+    //   - Correct answer increments `quiz_correct_count`; once >= 3, word becomes `mastered`!
+    //   - Fewer than 3 correct quiz answers NEVER counts as `mastered` (stays `learning` / `reviewing`).
+    //   - Wrong answer on an already-mastered word drops it back to `relearning` and resets count to 0.
+    let next_quiz_correct: i64 = if is_correct {
+        quiz_correct.max(0) + 1
+    } else if status == "mastered" {
+        0
+    } else {
+        quiz_correct.clamp(0, (MASTERY_REQUIRED_CORRECT_QUIZZES as i64) - 1)
+    };
+
+    if is_correct {
+        if next_quiz_correct >= MASTERY_REQUIRED_CORRECT_QUIZZES as i64 {
+            result.next_status = "mastered";
+            // Ensure mastered cards have at least a 7-day spacing floor so they naturally appear less often
+            if result.next_interval_secs < 7 * 86_400 {
+                result.next_interval_secs = 7 * 86_400;
+                result.scheduled_days = 7.0;
+            }
+            result.new_stability = result.new_stability.max(7.0);
+        } else if result.next_status == "mastered" {
+            result.next_status = "reviewing";
+        }
+    }
+    result.quiz_correct_count = next_quiz_correct.max(0) as u32;
 
     let next_due = now_epoch + result.next_interval_secs;
     let became_mastered = status != "mastered" && result.next_status == "mastered";
@@ -315,8 +344,9 @@ pub fn record_active_review(
              last_review_epoch = ?7,
              recognition_score = ?8,
              production_score = ?9,
+             quiz_correct_count = ?10,
              updated_at = datetime('now')
-         WHERE word_id = ?10",
+         WHERE word_id = ?11",
         params![
             result.next_status,
             result.new_stability,
@@ -327,6 +357,7 @@ pub fn record_active_review(
             now_epoch,
             next_recog,
             next_prod,
+            next_quiz_correct,
             word_id,
         ],
     )?;
@@ -648,7 +679,7 @@ pub fn get_daily_stats(
     )?;
 
     let mastered_total: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM user_word_state WHERE status = 'mastered'",
+        "SELECT COUNT(*) FROM user_word_state WHERE status = 'mastered' AND COALESCE(quiz_correct_count, 0) >= 3",
         [],
         |r| r.get(0),
     )?;
@@ -667,9 +698,10 @@ pub fn get_daily_stats(
 pub fn load_word_card_by_id(conn: &Connection, word_id: i64) -> Result<Option<WordCardDto>, DbError> {
     conn.query_row(
         "SELECT w.id, w.lemma, w.pos, w.item_type, w.ipa_uk, w.ipa_us,
-                w.meaning_vi_short, w.example_en, w.collocation,
+                w.meaning_vi_short, w.example_en, w.example_vi, w.collocation,
                 w.stage, w.cefr_ref, w.topic,
-                COALESCE(u.is_favorite, 0), COALESCE(u.status, 'unseen')
+                COALESCE(u.is_favorite, 0), COALESCE(u.status, 'unseen'),
+                COALESCE(u.quiz_correct_count, 0)
          FROM words w
          LEFT JOIN user_word_state u ON u.word_id = w.id
          WHERE w.id = ?1",
@@ -684,12 +716,14 @@ pub fn load_word_card_by_id(conn: &Connection, word_id: i64) -> Result<Option<Wo
                 ipa_us: r.get(5)?,
                 meaning_vi: r.get(6)?,
                 example_en: r.get(7)?,
-                collocation: r.get(8)?,
-                stage: r.get(9)?,
-                cefr_ref: r.get(10)?,
-                topic: r.get(11)?,
-                is_favorite: r.get::<_, i64>(12)? != 0,
-                status: r.get(13)?,
+                example_vi: r.get(8)?,
+                collocation: r.get(9)?,
+                stage: r.get(10)?,
+                cefr_ref: r.get(11)?,
+                topic: r.get(12)?,
+                is_favorite: r.get::<_, i64>(13)? != 0,
+                status: r.get(14)?,
+                quiz_correct_count: r.get::<_, i64>(15)?.max(0) as u32,
             })
         },
     )
@@ -1056,5 +1090,45 @@ mod tests {
         let mode = LearningModeConfig::default();
         assert!(!has_review_candidate(&conn, &mode, now).expect("check before due"));
         assert!(has_review_candidate(&conn, &mode, now + 300).expect("check at due"));
+    }
+
+    #[test]
+    fn test_mastery_requires_three_correct_quizzes() {
+        let conn = Connection::open_in_memory().expect("mem db");
+        run_migrations(&conn).expect("migrations");
+        let now = 1_765_000_000;
+
+        // 1st correct quiz -> 1/3, NOT mastered yet!
+        let r1 = record_active_review(&conn, 1, "en_to_vi", "review_overlay", FsrsRating::Good, 2000, false, now)
+            .expect("1st correct");
+        assert_eq!(r1.quiz_correct_count, 1);
+        assert_ne!(r1.next_status, "mastered");
+
+        // 2nd correct quiz -> 2/3, still NOT mastered!
+        let r2 = record_active_review(&conn, 1, "vi_to_en", "review_overlay", FsrsRating::Easy, 1800, false, now + 86_400)
+            .expect("2nd correct");
+        assert_eq!(r2.quiz_correct_count, 2);
+        assert_ne!(r2.next_status, "mastered");
+
+        // Wrong answer does NOT advance mastery
+        let rw = record_active_review(&conn, 1, "en_to_vi", "review_overlay", FsrsRating::Again, 4000, false, now + 90_000)
+            .expect("wrong answer");
+        assert_eq!(rw.quiz_correct_count, 2);
+        assert_eq!(rw.next_status, "relearning");
+
+        // 3rd correct quiz -> 3/3, NOW mastered!
+        let r3 = record_active_review(&conn, 1, "en_to_vi", "review_overlay", FsrsRating::Good, 2100, false, now + 100_000)
+            .expect("3rd correct");
+        assert_eq!(r3.quiz_correct_count, 3);
+        assert_eq!(r3.next_status, "mastered");
+        let card = load_word_card_by_id(&conn, 1).expect("load").expect("exists");
+        assert_eq!(card.status, "mastered");
+        assert_eq!(card.quiz_correct_count, 3);
+
+        // Forgetting an already-mastered word drops it back to relearning (0/3)
+        let r_forget = record_active_review(&conn, 1, "en_to_vi", "review_overlay", FsrsRating::Again, 4500, false, now + 900_000)
+            .expect("forget mastered");
+        assert_eq!(r_forget.quiz_correct_count, 0);
+        assert_eq!(r_forget.next_status, "relearning");
     }
 }

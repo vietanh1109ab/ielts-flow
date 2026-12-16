@@ -83,15 +83,16 @@ pub fn save_settings(conn: &Connection, settings: &AppSettings) -> Result<(), Db
 pub fn list_words(conn: &Connection) -> Result<Vec<WordCardDto>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT w.id, w.lemma, w.pos, w.item_type, w.ipa_uk, w.ipa_us, w.meaning_vi_short,
-                w.example_en, w.collocation, w.stage, w.cefr_ref, w.topic,
-                COALESCE(u.is_favorite, 0), COALESCE(u.status, 'unseen')
+                w.example_en, w.example_vi, w.collocation, w.stage, w.cefr_ref, w.topic,
+                COALESCE(u.is_favorite, 0), COALESCE(u.status, 'unseen'),
+                COALESCE(u.quiz_correct_count, 0)
          FROM words w
          LEFT JOIN user_word_state u ON u.word_id = w.id
          ORDER BY w.frequency_rank ASC, w.id ASC",
     )?;
 
     let rows = stmt.query_map([], |row| {
-        let fav_int: i64 = row.get(12)?;
+        let fav_int: i64 = row.get(13)?;
         Ok(WordCardDto {
             id: row.get(0)?,
             lemma: row.get(1)?,
@@ -101,12 +102,14 @@ pub fn list_words(conn: &Connection) -> Result<Vec<WordCardDto>, DbError> {
             ipa_us: row.get(5)?,
             meaning_vi: row.get(6)?,
             example_en: row.get(7)?,
-            collocation: row.get(8)?,
-            stage: row.get(9)?,
-            cefr_ref: row.get(10)?,
-            topic: row.get(11)?,
+            example_vi: row.get(8)?,
+            collocation: row.get(9)?,
+            stage: row.get(10)?,
+            cefr_ref: row.get(11)?,
+            topic: row.get(12)?,
             is_favorite: fav_int != 0,
-            status: row.get(13)?,
+            status: row.get(14)?,
+            quiz_correct_count: row.get::<_, i64>(15)?.max(0) as u32,
         })
     })?;
 

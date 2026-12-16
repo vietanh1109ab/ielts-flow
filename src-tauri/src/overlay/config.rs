@@ -261,12 +261,16 @@ pub struct WordCardDto {
     pub ipa_us: String,
     pub meaning_vi: String,
     pub example_en: String,
+    #[serde(default)]
+    pub example_vi: String,
     pub collocation: String,
     pub stage: String,
     pub cefr_ref: String,
     pub topic: String,
     pub is_favorite: bool,
     pub status: String,
+    #[serde(default)]
+    pub quiz_correct_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -72,6 +72,7 @@ pub struct LibraryWordRow {
     pub meaning_vi: String,
     pub meaning_vi_detail: String,
     pub example_en: String,
+    pub example_vi: String,
     pub collocation: String,
     pub stage: String,
     pub cefr_ref: String,
@@ -85,6 +86,7 @@ pub struct LibraryWordRow {
     pub difficulty: f64,
     pub reps: i64,
     pub lapses: i64,
+    pub quiz_correct_count: i64,
     pub recognition_score: f64,
     pub production_score: f64,
     pub due_at_epoch: i64,
@@ -110,6 +112,8 @@ pub struct UpsertWordInput {
     #[serde(default)]
     pub meaning_vi_detail: String,
     pub example_en: String,
+    #[serde(default)]
+    pub example_vi: String,
     #[serde(default)]
     pub collocation: String,
     pub stage: String,
@@ -236,7 +240,7 @@ pub fn get_overview_dashboard(
         let (tot, learned, mastered): (i64, i64, i64) = conn.query_row(
             "SELECT COUNT(*),
                     SUM(CASE WHEN COALESCE(u.status, 'unseen') NOT IN ('unseen') THEN 1 ELSE 0 END),
-                    SUM(CASE WHEN COALESCE(u.status, 'unseen') = 'mastered' THEN 1 ELSE 0 END)
+                    SUM(CASE WHEN COALESCE(u.status, 'unseen') = 'mastered' AND COALESCE(u.quiz_correct_count, 0) >= 3 THEN 1 ELSE 0 END)
              FROM words w
              LEFT JOIN user_word_state u ON u.word_id = w.id
              WHERE w.stage = ?1",
@@ -352,7 +356,10 @@ pub fn search_vocabulary_library_with_cap(
             "COALESCE(u.status, 'unseen') IN ('priming', 'learning', 'relearning', 'reviewing', 'fast_track_verify')"
                 .to_string(),
         ),
-        "mastered" => clauses.push("COALESCE(u.status, 'unseen') = 'mastered'".to_string()),
+        "mastered" => clauses.push(
+            "(COALESCE(u.status, 'unseen') = 'mastered' AND COALESCE(u.quiz_correct_count, 0) >= 3)"
+                .to_string(),
+        ),
         "unseen" => clauses.push("COALESCE(u.status, 'unseen') = 'unseen'".to_string()),
         _ => {}
     }
@@ -383,11 +390,12 @@ pub fn search_vocabulary_library_with_cap(
 
     let select_sql = format!(
         "SELECT w.id, w.lemma, w.pos, w.item_type, w.ipa_uk, w.ipa_us,
-                w.meaning_vi_short, w.meaning_vi_detail, w.example_en, w.collocation,
+                w.meaning_vi_short, w.meaning_vi_detail, w.example_en, COALESCE(w.example_vi, ''), w.collocation,
                 w.stage, w.cefr_ref, w.topic, w.is_custom, w.verification_status,
                 COALESCE(u.is_favorite, 0), COALESCE(u.is_ignored, 0),
                 COALESCE(u.status, 'unseen'), COALESCE(u.stability, 0.0),
                 COALESCE(u.difficulty, 5.0), COALESCE(u.reps, 0), COALESCE(u.lapses, 0),
+                COALESCE(u.quiz_correct_count, 0),
                 COALESCE(u.recognition_score, 0.0), COALESCE(u.production_score, 0.0),
                 COALESCE(u.due_at_epoch, 0)
          FROM words w
@@ -409,22 +417,24 @@ pub fn search_vocabulary_library_with_cap(
             meaning_vi: r.get(6)?,
             meaning_vi_detail: r.get(7)?,
             example_en: r.get(8)?,
-            collocation: r.get(9)?,
-            stage: r.get(10)?,
-            cefr_ref: r.get(11)?,
-            topic: r.get(12)?,
-            is_custom: r.get::<_, i64>(13)? != 0,
-            verification_status: r.get(14)?,
-            is_favorite: r.get::<_, i64>(15)? != 0,
-            is_ignored: r.get::<_, i64>(16)? != 0,
-            status: r.get(17)?,
-            stability: r.get(18)?,
-            difficulty: r.get(19)?,
-            reps: r.get(20)?,
-            lapses: r.get(21)?,
-            recognition_score: r.get(22)?,
-            production_score: r.get(23)?,
-            due_at_epoch: r.get(24)?,
+            example_vi: r.get(9)?,
+            collocation: r.get(10)?,
+            stage: r.get(11)?,
+            cefr_ref: r.get(12)?,
+            topic: r.get(13)?,
+            is_custom: r.get::<_, i64>(14)? != 0,
+            verification_status: r.get(15)?,
+            is_favorite: r.get::<_, i64>(16)? != 0,
+            is_ignored: r.get::<_, i64>(17)? != 0,
+            status: r.get(18)?,
+            stability: r.get(19)?,
+            difficulty: r.get(20)?,
+            reps: r.get(21)?,
+            lapses: r.get(22)?,
+            quiz_correct_count: r.get(23)?,
+            recognition_score: r.get(24)?,
+            production_score: r.get(25)?,
+            due_at_epoch: r.get(26)?,
         })
     })?;
 
@@ -501,8 +511,8 @@ pub fn upsert_library_word(conn: &Connection, input: &UpsertWordInput) -> Result
             "UPDATE words
              SET lemma = ?1, pos = ?2, item_type = ?3, ipa_uk = ?4, ipa_us = ?5,
                  meaning_vi_short = ?6, meaning_vi_detail = ?7, example_en = ?8,
-                 collocation = ?9, stage = ?10, cefr_ref = ?11, topic = ?12
-             WHERE id = ?13",
+                 example_vi = ?9, collocation = ?10, stage = ?11, cefr_ref = ?12, topic = ?13
+             WHERE id = ?14",
             params![
                 lemma,
                 pos,
@@ -512,6 +522,7 @@ pub fn upsert_library_word(conn: &Connection, input: &UpsertWordInput) -> Result
                 meaning,
                 detail,
                 example,
+                input.example_vi.trim(),
                 input.collocation.trim(),
                 stage,
                 cefr,
@@ -531,13 +542,14 @@ pub fn upsert_library_word(conn: &Connection, input: &UpsertWordInput) -> Result
         conn.execute(
             "INSERT INTO words (
                 canonical_key, lemma, pos, item_type, ipa_uk, ipa_us,
-                meaning_vi_short, meaning_vi_detail, example_en, collocation,
+                meaning_vi_short, meaning_vi_detail, example_en, example_vi, collocation,
                 stage, cefr_ref, topic, frequency_rank, source, verification_status, is_custom
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 50, 'user_manual', 'user_added', 1)
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 50, 'user_manual', 'user_added', 1)
              ON CONFLICT(canonical_key) DO UPDATE SET
                meaning_vi_short = excluded.meaning_vi_short,
                meaning_vi_detail = excluded.meaning_vi_detail,
                example_en = excluded.example_en,
+               example_vi = excluded.example_vi,
                collocation = excluded.collocation,
                stage = excluded.stage,
                cefr_ref = excluded.cefr_ref,
@@ -552,6 +564,7 @@ pub fn upsert_library_word(conn: &Connection, input: &UpsertWordInput) -> Result
                 meaning,
                 detail,
                 example,
+                input.example_vi.trim(),
                 input.collocation.trim(),
                 stage,
                 cefr,
@@ -608,6 +621,7 @@ pub fn reset_word_progress(conn: &Connection, word_id: i64) -> Result<(), DbErro
            production_score = 0.0,
            exposure_count = 0,
            active_exposure_ms = 0,
+           quiz_correct_count = 0,
            updated_at = datetime('now')",
         [word_id],
     )?;
@@ -883,6 +897,7 @@ mod tests {
                 meaning_vi: "tái cấu trúc mã cũ".to_string(),
                 meaning_vi_detail: String::new(),
                 example_en: "Engineers refactor legacy code to reduce bugs.".to_string(),
+                example_vi: "Kỹ sư tái cấu trúc mã cũ để giảm lỗi.".to_string(),
                 collocation: String::new(),
                 stage: "intermediate".to_string(),
                 cefr_ref: "B2".to_string(),

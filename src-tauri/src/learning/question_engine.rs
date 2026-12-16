@@ -100,6 +100,8 @@ pub struct ReviewQuestionDto {
     pub prompt_sub: Option<String>,
     pub options: Vec<ReviewOptionDto>,
     pub example_en: String,
+    #[serde(default)]
+    pub example_vi: String,
     pub lemma: String,
     pub pos: String,
     pub item_type: String,
@@ -873,6 +875,7 @@ pub fn generate_question_for_word(
         prompt_sub,
         options,
         example_en: target.example_en.clone(),
+        example_vi: target.example_vi.clone(),
         lemma: target.lemma.clone(),
         pos: target.pos.clone(),
         item_type: target.item_type.clone(),

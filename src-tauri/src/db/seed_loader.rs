@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::db::migrations::DbError;
 
-pub const CORE_PACK_VERSION: &str = "ielts_core_v1_8";
+pub const CORE_PACK_VERSION: &str = "ielts_core_v1_9";
 const EMBEDDED_CORE_GZ: &[u8] = include_bytes!("../../resources/ielts_core_v1.json.gz");
 
 #[derive(Debug, Deserialize)]
@@ -328,6 +328,19 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM vocab_packs", [], |r| r.get(0))
             .expect("pack count");
         assert_eq!(pack_count, 20);
+
+        // Every seeded item MUST have a Vietnamese example sentence translation
+        let missing_example_vi: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM words WHERE TRIM(COALESCE(example_vi, '')) = ''",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count missing example_vi");
+        assert_eq!(
+            missing_example_vi, 0,
+            "every seeded word must have a non-empty Vietnamese example sentence"
+        );
 
         // FTS5 index searches both words and phrases cleanly
         let fts_hits: i64 = conn

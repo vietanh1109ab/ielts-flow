@@ -773,6 +773,11 @@ export const VocabOverlayApp: React.FC = () => {
                               {q.exampleEn}
                             </div>
                           )}
+                          {q.exampleVi && (
+                            <div className="text-[12px] text-slate-300/85 mt-0.5">
+                              → {q.exampleVi}
+                            </div>
+                          )}
                         </div>
                         <div className="grid grid-cols-4 gap-2">
                           {SELF_RECALL_RATINGS.map((r) => (
@@ -933,6 +938,22 @@ export const VocabOverlayApp: React.FC = () => {
                       {currentWord.topic}
                     </span>
                   )}
+                  {currentWord.id > 0 && (
+                    <span
+                      title="Cần trả lời đúng 3 lần trắc nghiệm để ghi nhận Đã nhớ"
+                      className={`font-mono-num text-[10.5px] px-2 py-0.5 rounded-full font-semibold border ${
+                        currentWord.quizCorrectCount >= 3 || currentWord.status === 'mastered'
+                          ? 'bg-emerald-500/22 border-emerald-400/50 text-emerald-200'
+                          : currentWord.quizCorrectCount > 0
+                            ? 'bg-amber-500/18 border-amber-400/45 text-amber-200'
+                            : 'bg-white/[0.06] border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {currentWord.quizCorrectCount >= 3 || currentWord.status === 'mastered'
+                        ? '✓ Đã nhớ 3/3'
+                        : `Nhớ ${Math.min(currentWord.quizCorrectCount ?? 0, 3)}/3`}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -1011,9 +1032,16 @@ export const VocabOverlayApp: React.FC = () => {
               {(audioNote || currentWord.exampleEn || currentWord.collocation) && (
                 <div className="rounded-2xl bg-white/[0.05] border border-white/[0.08] px-4 py-3 flex flex-col gap-2">
                   {currentWord.exampleEn && (
-                    <p className="text-[13.5px] italic leading-relaxed text-slate-200/95">
-                      “{currentWord.exampleEn}”
-                    </p>
+                    <div className="flex flex-col gap-1">
+                      <p className="text-[13.5px] italic leading-relaxed text-slate-100/95">
+                        “{currentWord.exampleEn}”
+                      </p>
+                      {currentWord.exampleVi && (
+                        <p className="text-[12.5px] leading-relaxed text-slate-300/90">
+                          → {currentWord.exampleVi}
+                        </p>
+                      )}
+                    </div>
                   )}
                   {audioNote && (
                     <div className="text-[11.5px] text-amber-200 bg-amber-500/12 border border-amber-400/25 rounded-lg px-2.5 py-1">
@@ -1322,6 +1350,11 @@ export const VocabOverlayApp: React.FC = () => {
                         {q.exampleEn}
                       </div>
                     )}
+                    {q.exampleVi && (
+                      <div className={`text-[10px] truncate ${textMuted}`}>
+                        → {q.exampleVi}
+                      </div>
+                    )}
                   </div>
                   <div className="grid grid-cols-4 gap-1">
                     {SELF_RECALL_RATINGS.map((r) => (
@@ -1580,15 +1613,27 @@ export const VocabOverlayApp: React.FC = () => {
           {currentWord.meaningVi}
         </div>
 
-        {/* Row 4: Natural IELTS Example Sentence (shown cleanly across ALL themes including Frosted Cloud!) */}
+        {/* Row 4: Natural IELTS Example Sentence + Vietnamese translation */}
         {mode !== 'micro' && (
-          <div
-            className={`text-[11.5px] italic leading-snug w-full ${textSecondary} ${
-              isCloud || (interactiveMode && mode === 'compact') ? 'line-clamp-1 text-[11px]' : 'line-clamp-2'
-            } ${isCloud ? 'px-2' : ''}`}
-            title={audioNote ?? currentWord.exampleEn}
-          >
-            {audioNote ?? currentWord.exampleEn}
+          <div className="flex flex-col gap-0.5 w-full">
+            <div
+              className={`text-[11.5px] italic leading-snug w-full ${textSecondary} ${
+                isCloud || (interactiveMode && mode === 'compact') ? 'line-clamp-1 text-[11px]' : 'line-clamp-2'
+              } ${isCloud ? 'px-2' : ''}`}
+              title={audioNote ?? currentWord.exampleEn}
+            >
+              {audioNote ?? currentWord.exampleEn}
+            </div>
+            {!audioNote && currentWord.exampleVi && !(interactiveMode && mode === 'compact') && (
+              <div
+                className={`text-[10.5px] leading-snug line-clamp-1 w-full ${textMuted} ${
+                  isCloud ? 'px-2' : ''
+                }`}
+                title={currentWord.exampleVi}
+              >
+                → {currentWord.exampleVi}
+              </div>
+            )}
           </div>
         )}
 

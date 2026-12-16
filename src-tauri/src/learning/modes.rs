@@ -19,11 +19,11 @@ impl Default for StudyIntensity {
 impl StudyIntensity {
     pub fn default_daily_new_limit(self) -> usize {
         match self {
-            StudyIntensity::AmbientChill => 6,
-            StudyIntensity::BalancedIelts => 12,
-            StudyIntensity::IntensiveSprint => 25,
+            StudyIntensity::AmbientChill => 8,
+            StudyIntensity::BalancedIelts => 16,
+            StudyIntensity::IntensiveSprint => 24,
             StudyIntensity::ReviewOnly => 0,
-            StudyIntensity::PassiveOnly => 10,
+            StudyIntensity::PassiveOnly => 8,
         }
     }
 
@@ -155,6 +155,6 @@ impl LearningModeConfig {
         }
         self.daily_new_override
             .unwrap_or_else(|| self.intensity.default_daily_new_limit())
-            .clamp(0, 60)
+            .clamp(0, 100)
     }
 }

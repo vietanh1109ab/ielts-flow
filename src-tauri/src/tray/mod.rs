@@ -365,7 +365,7 @@ pub fn setup_system_tray(
     let lm_chill = CheckMenuItem::with_id(
         app,
         "lm_int_chill",
-        "Cường độ: Chill (6 mục mới/ngày)",
+        "Cường độ: Nhẹ nhàng (8 mục mới/ngày)",
         true,
         settings.learning_mode.intensity == StudyIntensity::AmbientChill,
         None::<&str>,
@@ -373,7 +373,7 @@ pub fn setup_system_tray(
     let lm_balanced = CheckMenuItem::with_id(
         app,
         "lm_int_balanced",
-        "Cường độ: Balanced IELTS (12 mục/ngày)",
+        "Cường độ: Cân bằng IELTS (16 mục/ngày)",
         true,
         settings.learning_mode.intensity == StudyIntensity::BalancedIelts,
         None::<&str>,
@@ -381,7 +381,7 @@ pub fn setup_system_tray(
     let lm_intensive = CheckMenuItem::with_id(
         app,
         "lm_int_intensive",
-        "Cường độ: Intensive Sprint (25 mục/ngày)",
+        "Cường độ: Tăng tốc (24 mục/ngày)",
         true,
         settings.learning_mode.intensity == StudyIntensity::IntensiveSprint,
         None::<&str>,

@@ -15,6 +15,9 @@ pub const MIN_STABILITY: f64 = 0.01;
 pub const MAX_STABILITY: f64 = 36500.0;
 pub const MASTERY_STABILITY_DAYS: f64 = 21.0;
 pub const MASTERY_PRODUCTION_THRESHOLD: f64 = 70.0;
+/// Explicit mastery requirement: a word is considered remembered/mastered only once the learner
+/// has answered at least 3 active recall quizzes correctly on it.
+pub const MASTERY_REQUIRED_CORRECT_QUIZZES: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -43,6 +46,7 @@ pub struct FsrsScheduleResult {
     pub next_interval_secs: i64,
     pub scheduled_days: f64,
     pub next_status: &'static str,
+    pub quiz_correct_count: u32,
 }
 
 /// FSRS-6 power forgetting curve: R(t, S) = (1 + factor * t / S)^(-w20)
@@ -189,6 +193,7 @@ pub fn schedule_review(
         next_interval_secs: interval_secs,
         scheduled_days,
         next_status,
+        quiz_correct_count: 0,
     }
 }
 

@@ -31,9 +31,9 @@ interface OverviewPageProps {
 }
 
 const INTENSITY_OPTIONS: Array<{ id: StudyIntensity; title: string; desc: string }> = [
-  { id: 'ambient_chill', title: 'Chill', desc: '6 mới/ngày · 20p' },
-  { id: 'balanced_ielts', title: 'Balanced', desc: '12 mới/ngày · 12p' },
-  { id: 'intensive_sprint', title: 'Intensive', desc: '25 mới/ngày · 8p' },
+  { id: 'ambient_chill', title: 'Chill · 8 từ', desc: '8 mới/ngày · 20p' },
+  { id: 'balanced_ielts', title: 'Balanced · 16 từ', desc: '16 mới/ngày · 12p' },
+  { id: 'intensive_sprint', title: 'Intensive · 24 từ', desc: '24 mới/ngày · 8p' },
   { id: 'review_only', title: 'Review Only', desc: '0 mới · Ôn nợ' },
   { id: 'passive_only', title: 'Passive', desc: 'Chỉ hiện Vocab' },
 ];
@@ -60,6 +60,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [dash, setDash] = useState<OverviewDashboardDto | null>(null);
   const [packs, setPacks] = useState<VocabPackDto[]>([]);
   const [busyMode, setBusyMode] = useState(false);
+  const [customDailyInput, setCustomDailyInput] = useState<string>(
+    String(syncState.settings.learningMode.dailyNewOverride ?? 20),
+  );
+
+  useEffect(() => {
+    if (syncState.settings.learningMode.dailyNewOverride !== null) {
+      setCustomDailyInput(String(syncState.settings.learningMode.dailyNewOverride));
+    }
+  }, [syncState.settings.learningMode.dailyNewOverride]);
 
   const loadData = useCallback(async () => {
     try {
@@ -201,7 +210,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
         <div className="p-4 rounded-2xl bg-[#121520] border border-white/[0.07]">
           <div className="flex items-center justify-between text-slate-400 text-[11.5px]">
-            <span>Đã thành thạo</span>
+            <span>Đã nhớ (3/3 lần đúng)</span>
             <Award className="w-4 h-4 text-amber-400" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
@@ -349,7 +358,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
         <div className="grid grid-cols-5 gap-2">
           {INTENSITY_OPTIONS.map((opt) => {
-            const active = mode.intensity === opt.id;
+            const active = mode.intensity === opt.id && mode.dailyNewOverride === null;
             return (
               <button
                 key={opt.id}
@@ -367,6 +376,82 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               </button>
             );
           })}
+        </div>
+
+        {/* Daily New Word Goal: 8 / 16 / 24 / Manual Custom Input */}
+        <div className="p-3 rounded-xl bg-white/[0.025] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[12px] font-semibold text-white">
+              Số từ mới mỗi ngày (8 / 16 / 24 / Tự nhập tay)
+            </div>
+            <div className="text-[10.5px] text-slate-400">
+              Mỗi từ cần trả lời đúng <strong className="text-emerald-300">3 lần trắc nghiệm</strong> mới được tính là Đã nhớ.
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { n: 8, intensity: 'ambient_chill' as StudyIntensity },
+                { n: 16, intensity: 'balanced_ielts' as StudyIntensity },
+                { n: 24, intensity: 'intensive_sprint' as StudyIntensity },
+              ] as const
+            ).map((preset) => {
+              const isPresetActive =
+                mode.dailyNewOverride === null && mode.intensity === preset.intensity;
+              return (
+                <button
+                  key={preset.n}
+                  type="button"
+                  disabled={busyMode}
+                  onClick={() =>
+                    void updateMode({ intensity: preset.intensity, dailyNewOverride: null })
+                  }
+                  className={`px-3 py-1.5 rounded-lg border font-mono-num text-[12px] font-semibold transition-all cursor-pointer ${
+                    isPresetActive
+                      ? 'bg-indigo-500/25 border-indigo-400/60 text-white'
+                      : 'bg-white/[0.03] border-white/[0.08] text-slate-300 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  {preset.n} từ
+                </button>
+              );
+            })}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const parsed = Math.max(
+                  1,
+                  Math.min(100, Math.round(Number(customDailyInput) || 16)),
+                );
+                setCustomDailyInput(String(parsed));
+                void updateMode({ dailyNewOverride: parsed });
+              }}
+              className={`inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-lg border ${
+                mode.dailyNewOverride !== null
+                  ? 'bg-emerald-500/18 border-emerald-400/55 text-emerald-100'
+                  : 'bg-[#0b0e17] border-white/[0.1] text-slate-300'
+              }`}
+            >
+              <span className="text-[11px] font-medium">Tự nhập:</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={customDailyInput}
+                onChange={(e) => setCustomDailyInput(e.target.value)}
+                className="w-12 px-1.5 py-0.5 rounded bg-black/40 border border-white/15 text-center font-mono-num text-[12px] text-white outline-none focus:border-emerald-400"
+              />
+              <button
+                type="submit"
+                disabled={busyMode}
+                className="px-2.5 py-1 rounded-md bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-100 text-[11px] font-semibold cursor-pointer"
+              >
+                Lưu
+              </button>
+            </form>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-2">

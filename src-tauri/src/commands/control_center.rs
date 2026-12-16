@@ -408,7 +408,7 @@ pub fn submit_practice_answer_cmd(
         _ => infer_implicit_rating(verified_correct, used_hint, latency, question_type.tier()),
     };
 
-    {
+    let sched_res = {
         let db = state.db.lock().expect("db lock");
         record_active_review(
             db.conn(),
@@ -420,18 +420,25 @@ pub fn submit_practice_answer_cmd(
             used_hint,
             now,
         )
-        .map_err(|e| e.to_string())?;
-    }
+        .map_err(|e| e.to_string())?
+    };
+
+    let q_cnt = sched_res.quiz_correct_count;
+    let mastery_tag = if q_cnt >= 3 {
+        format!("Đã nhớ ({q_cnt}/3 ✓ · Thành thạo)")
+    } else {
+        let remain = 3u32.saturating_sub(q_cnt);
+        format!("Đúng {q_cnt}/3 lần (thêm {remain} lần để nhớ)")
+    };
 
     let feedback_message = match (question_type, rating) {
         (QuestionType::TypingRecall, FsrsRating::Again) => {
             format!("Đáp án đúng: {expected_disp}")
         }
-        (QuestionType::TypingRecall, _) => format!("Chính xác: {expected_disp}"),
+        (QuestionType::TypingRecall, _) => format!("Chính xác: {expected_disp} · {mastery_tag}"),
         (_, FsrsRating::Again) => "Chưa nhớ · Sẽ ôn lại sau 5 phút".to_string(),
-        (_, FsrsRating::Hard) => "Nhớ mang máng · Đã xếp ôn sớm hơn".to_string(),
-        (_, FsrsRating::Easy) => "Quá dễ · Đã tăng giãn cách FSRS".to_string(),
-        (_, FsrsRating::Good) => "Chính xác · Đã cập nhật FSRS".to_string(),
+        (_, FsrsRating::Hard) => format!("Nhớ mang máng · {mastery_tag}"),
+        _ => format!("Chính xác! {mastery_tag}"),
     };
 
     let _ = sync_windows_and_broadcast(&app);

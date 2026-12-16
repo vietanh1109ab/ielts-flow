@@ -270,8 +270,15 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                       {currentWord.meaningVi}
                     </div>
                     {settings.vocabMode !== 'micro' && currentWord.exampleEn && (
-                      <div className="text-[11px] text-slate-300/90 italic line-clamp-2 mt-0.5">
-                        {currentWord.exampleEn}
+                      <div className="mt-0.5 flex flex-col gap-0.5">
+                        <div className="text-[11px] text-slate-200/90 italic line-clamp-1">
+                          {currentWord.exampleEn}
+                        </div>
+                        {currentWord.exampleVi && (
+                          <div className="text-[10px] text-slate-400 line-clamp-1">
+                            → {currentWord.exampleVi}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

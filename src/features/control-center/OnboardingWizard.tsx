@@ -45,20 +45,20 @@ const INTENSITY_OPTIONS: Array<{
 }> = [
   {
     id: 'ambient_chill',
-    title: 'Ambient Chill',
-    badge: '6 từ mới/ngày',
-    desc: 'Rất nhẹ nhàng, ít gián đoạn — đổi từ mỗi 3 phút, trắc nghiệm mỗi 20 phút.',
+    title: 'Nhẹ nhàng (8 từ)',
+    badge: '8 từ mới/ngày',
+    desc: 'Nhẹ nhàng, ít gián đoạn — đổi từ mỗi 3 phút, trắc nghiệm mỗi 20 phút.',
   },
   {
     id: 'balanced_ielts',
-    title: 'Balanced IELTS',
-    badge: 'Khuyên dùng · 12 từ/ngày',
+    title: 'Cân bằng (16 từ)',
+    badge: 'Khuyên dùng · 16 từ/ngày',
     desc: 'Cân bằng hoàn hảo giữa học thụ động & Active Recall mỗi 12 phút.',
   },
   {
     id: 'intensive_sprint',
-    title: 'Intensive Sprint',
-    badge: '25 từ mới/ngày',
+    title: 'Tăng tốc (24 từ)',
+    badge: '24 từ mới/ngày',
     desc: 'Tăng tốc trước kỳ thi — đổi từ nhanh, kiểm tra chủ động mỗi 8 phút.',
   },
 ];
@@ -118,6 +118,25 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       ? settings.learningMode.maxCefrLevel
       : 'B2',
   );
+  const [useCustomDaily, setUseCustomDaily] = useState<boolean>(
+    settings.learningMode.dailyNewOverride !== null &&
+      settings.learningMode.dailyNewOverride !== undefined,
+  );
+  const [customDailyInput, setCustomDailyInput] = useState<string>(
+    String(settings.learningMode.dailyNewOverride ?? 20),
+  );
+
+  const parsedCustomDaily = Math.max(
+    1,
+    Math.min(100, Math.round(Number(customDailyInput) || 16)),
+  );
+  const selectedDailyGoal = useCustomDaily
+    ? parsedCustomDaily
+    : intensity === 'ambient_chill'
+      ? 8
+      : intensity === 'intensive_sprint'
+        ? 24
+        : 16;
 
   // Preload all 12 WebP studio artworks during Step 1 so Step 2 Gallery renders instantaneously (0ms flash!)
   useEffect(() => {
@@ -262,6 +281,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           intensity,
           contentFocus,
           maxCefrLevel,
+          dailyNewOverride: useCustomDaily ? parsedCustomDaily : null,
         },
         closeWizard: opts.closeWizard,
       });
@@ -808,8 +828,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                             <div className={`text-[13.5px] font-semibold ${selectedThemeMeta.meaningClass}`}>
                               Đáng kể, lớn lao, quan trọng
                             </div>
-                            <div className="text-[10.5px] italic text-slate-300 bg-white/[0.05] rounded-xl px-2.5 py-1.5">
-                              “There has been a substantial increase in renewable energy investment.”
+                            <div className="text-[10.5px] text-slate-300 bg-white/[0.05] rounded-xl px-2.5 py-1.5 flex flex-col gap-0.5">
+                              <span className="italic">
+                                “There has been a substantial increase in renewable energy investment.”
+                              </span>
+                              <span className="text-[9.5px] text-slate-400">
+                                → Đã có sự gia tăng đáng kể trong đầu tư năng lượng tái tạo.
+                              </span>
                             </div>
                             <div className="h-[3px] w-full rounded-full bg-white/10 overflow-hidden mt-0.5">
                               <div
@@ -876,16 +901,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <section className="rounded-2xl bg-[#111625]/90 border border-white/[0.08] p-3.5 flex flex-col gap-2">
                   <div className="text-[13px] font-semibold text-white flex items-center gap-2">
                     <Zap className="w-4 h-4 text-amber-300" />
-                    <span>Nhịp độ học hằng ngày</span>
+                    <span>Mục tiêu mỗi ngày (8 / 16 / 24 / Tự nhập tay)</span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {INTENSITY_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setIntensity(opt.id)}
+                        onClick={() => {
+                          setIntensity(opt.id);
+                          setUseCustomDaily(false);
+                        }}
                         className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1 ${
-                          intensity === opt.id
+                          !useCustomDaily && intensity === opt.id
                             ? 'bg-indigo-500/22 border-indigo-400/60 text-white'
                             : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'
                         }`}
@@ -899,6 +927,39 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         <p className="text-[10.5px] text-slate-400 leading-snug">{opt.desc}</p>
                       </button>
                     ))}
+                  </div>
+                  <div
+                    className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-all ${
+                      useCustomDaily
+                        ? 'bg-emerald-500/15 border-emerald-400/55 text-white'
+                        : 'bg-white/[0.025] border-white/[0.07] text-slate-300'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setUseCustomDaily(true)}
+                      className="text-left cursor-pointer"
+                    >
+                      <div className="text-[12px] font-semibold">Tự nhập tay số từ mới / ngày</div>
+                      <div className="text-[10px] text-slate-400">
+                        Nhập bất kỳ từ 1–100 từ/ngày (đúng 3 lần trắc nghiệm mới tính Đã nhớ).
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={customDailyInput}
+                        onFocus={() => setUseCustomDaily(true)}
+                        onChange={(e) => {
+                          setUseCustomDaily(true);
+                          setCustomDailyInput(e.target.value);
+                        }}
+                        className="w-16 px-2 py-1 rounded-lg bg-[#090d16] border border-white/15 text-center font-mono-num text-[12.5px] text-white outline-none focus:border-emerald-400"
+                      />
+                      <span className="text-[11px] text-slate-400">từ/ngày</span>
+                    </div>
                   </div>
                 </section>
 
@@ -1043,6 +1104,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                           : maxCefrLevel === 'B1'
                             ? 'B1 quay đầu (A1–B1)'
                             : 'Tất cả đến C2'}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 py-1 border-b border-white/[0.06]">
+                      <dt className="text-slate-400">Mục tiêu & Ghi nhớ</dt>
+                      <dd className="text-emerald-300 font-semibold text-right">
+                        {selectedDailyGoal} từ/ngày · Đúng 3/3 = Đã nhớ
                       </dd>
                     </div>
                     <div className="flex items-center justify-between gap-2 py-1">

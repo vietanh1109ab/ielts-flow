@@ -495,8 +495,13 @@ export const PracticePage: React.FC = () => {
                       {question.meaningVi}
                     </div>
                     {question.exampleEn && (
-                      <div className="text-[12.5px] text-slate-300 mt-1.5 italic">
+                      <div className="text-[12.5px] text-slate-200 mt-1.5 italic">
                         &ldquo;{question.exampleEn}&rdquo;
+                      </div>
+                    )}
+                    {question.exampleVi && (
+                      <div className="text-[12px] text-slate-400 mt-0.5">
+                        → {question.exampleVi}
                       </div>
                     )}
                   </div>
@@ -618,8 +623,15 @@ export const PracticePage: React.FC = () => {
                 </div>
 
                 {question.exampleEn && (
-                  <div className="text-[12px] text-slate-300 italic">
-                    Ví dụ: &ldquo;{question.exampleEn}&rdquo;
+                  <div className="flex flex-col gap-0.5">
+                    <div className="text-[12px] text-slate-200 italic">
+                      Ví dụ: &ldquo;{question.exampleEn}&rdquo;
+                    </div>
+                    {question.exampleVi && (
+                      <div className="text-[11.5px] text-slate-300/90">
+                        → {question.exampleVi}
+                      </div>
+                    )}
                   </div>
                 )}
                 {question.collocation && (

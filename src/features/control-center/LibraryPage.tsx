@@ -51,6 +51,7 @@ const EMPTY_FORM: UpsertWordInput = {
   meaningVi: '',
   meaningViDetail: '',
   exampleEn: '',
+  exampleVi: '',
   collocation: '',
   stage: 'intermediate',
   cefrRef: 'B2',
@@ -189,6 +190,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ syncState }) => {
       meaningVi: w.meaningVi,
       meaningViDetail: w.meaningViDetail,
       exampleEn: w.exampleEn,
+      exampleVi: w.exampleVi,
       collocation: w.collocation,
       stage: w.stage,
       cefrRef: w.cefrRef,
@@ -379,9 +381,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ syncState }) => {
                     </td>
                     <td className="py-2.5 px-3 align-top max-w-[330px]">
                       <div className="text-slate-100 font-medium">{w.meaningVi}</div>
-                      <div className="text-[11px] italic text-slate-400 truncate mt-0.5">
+                      <div className="text-[11px] italic text-slate-300 truncate mt-0.5" title={w.exampleEn}>
                         {w.exampleEn}
                       </div>
+                      {w.exampleVi && (
+                        <div className="text-[10.5px] text-slate-400 truncate" title={w.exampleVi}>
+                          → {w.exampleVi}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 align-top whitespace-nowrap">
                       <div className="text-[11px] text-slate-200 capitalize">
@@ -401,13 +408,12 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ syncState }) => {
                                 : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
                         }`}
                       >
-                        {w.status}
+                        {w.status === 'mastered' ? '✓ Đã nhớ (3/3)' : w.status}
                       </span>
-                      {w.reps > 0 && (
-                        <div className="font-mono-num text-[10px] text-slate-500 mt-0.5">
-                          S={w.stability.toFixed(1)}d · {w.reps}r/{w.lapses}l
-                        </div>
-                      )}
+                      <div className="font-mono-num text-[10px] text-slate-400 mt-0.5">
+                        Nhớ {Math.min(w.quizCorrectCount ?? 0, 3)}/3
+                        {w.reps > 0 ? ` · S=${w.stability.toFixed(1)}d` : ''}
+                      </div>
                     </td>
                     <td className="py-2.5 px-3.5 align-top text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
@@ -597,6 +603,15 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ syncState }) => {
                 <input
                   value={editModal.exampleEn}
                   onChange={(e) => setEditModal({ ...editModal, exampleEn: e.target.value })}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0b0d14] border border-white/[0.1] text-white outline-none"
+                />
+              </label>
+              <label className="flex flex-col gap-1 col-span-2">
+                <span className="text-slate-400">Nghĩa tiếng Việt của câu ví dụ</span>
+                <input
+                  value={editModal.exampleVi ?? ''}
+                  onChange={(e) => setEditModal({ ...editModal, exampleVi: e.target.value })}
+                  placeholder="Dịch nghĩa tự nhiên của câu ví dụ..."
                   className="px-2.5 py-1.5 rounded-lg bg-[#0b0d14] border border-white/[0.1] text-white outline-none"
                 />
               </label>

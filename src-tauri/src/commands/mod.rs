@@ -90,12 +90,14 @@ fn fallback_word_card() -> WordCardDto {
         ipa_us: "/sɪɡˈnɪf.ə.kənt/".to_string(),
         meaning_vi: "Đáng kể, quan trọng".to_string(),
         example_en: "A significant improvement.".to_string(),
+        example_vi: "Một sự cải thiện đáng kể.".to_string(),
         collocation: "significant impact".to_string(),
         stage: "intermediate".to_string(),
         cefr_ref: "B2".to_string(),
         topic: "Science".to_string(),
         is_favorite: false,
         status: "learning".to_string(),
+        quiz_correct_count: 0,
     }
 }
 
@@ -126,6 +128,7 @@ fn idle_review_placeholder() -> ReviewQuestionDto {
             },
         ],
         example_en: fb.example_en,
+        example_vi: fb.example_vi,
         lemma: fb.lemma,
         pos: fb.pos,
         item_type: fb.item_type,
@@ -149,12 +152,14 @@ fn empty_deck_placeholder_card() -> WordCardDto {
         ipa_us: "/—/".to_string(),
         meaning_vi: "Mở System Tray -> Chế độ học để bật lại lộ trình".to_string(),
         example_en: "Enable at least one stage or vocabulary pack to continue.".to_string(),
+        example_vi: "Hãy bật ít nhất một giai đoạn hoặc gói từ vựng để tiếp tục.".to_string(),
         collocation: "".to_string(),
         stage: "foundation".to_string(),
         cefr_ref: "—".to_string(),
         topic: "Daily Life".to_string(),
         is_favorite: false,
         status: "unseen".to_string(),
+        quiz_correct_count: 0,
     }
 }
 
@@ -1472,26 +1477,35 @@ pub fn submit_review_answer(
             now,
         )
     };
-    if let Err(err) = db_res {
-        // Roll back feedback hold on DB error so Review Overlay never locks up permanently!
-        let mut rt = state.runtime.lock().expect("runtime lock");
-        rt.review_feedback_pending = false;
-        return Err(err.to_string());
-    }
+    let sched_res = match db_res {
+        Ok(r) => r,
+        Err(err) => {
+            // Roll back feedback hold on DB error so Review Overlay never locks up permanently!
+            let mut rt = state.runtime.lock().expect("runtime lock");
+            rt.review_feedback_pending = false;
+            return Err(err.to_string());
+        }
+    };
 
     let expected_disp = active_question
         .expected_answer
         .as_deref()
         .unwrap_or(&active_question.lemma);
+    let q_cnt = sched_res.quiz_correct_count;
+    let mastery_tag = if q_cnt >= 3 {
+        format!("Đã nhớ ({q_cnt}/3 ✓ · Thành thạo)")
+    } else {
+        let remain = 3u32.saturating_sub(q_cnt);
+        format!("Đúng {q_cnt}/3 lần (thêm {remain} lần để nhớ)")
+    };
     let feedback_message = match (question_type, rating) {
         (QuestionType::TypingRecall, FsrsRating::Again) => {
             format!("Đáp án đúng: {expected_disp}")
         }
-        (QuestionType::TypingRecall, _) => format!("Chính xác: {expected_disp}"),
+        (QuestionType::TypingRecall, _) => format!("Chính xác: {expected_disp} · {mastery_tag}"),
         (QuestionType::SelfRecall, FsrsRating::Again) => "Chưa nhớ · Ôn lại sau 5 phút".to_string(),
-        (QuestionType::SelfRecall, FsrsRating::Hard) => "Nhớ mang máng · Ôn sớm (30p)".to_string(),
-        (QuestionType::SelfRecall, FsrsRating::Easy) => "Quá dễ · Tăng giãn cách dài".to_string(),
-        (QuestionType::SelfRecall, FsrsRating::Good) => "Đã nhớ · Đã cập nhật FSRS".to_string(),
+        (QuestionType::SelfRecall, FsrsRating::Hard) => format!("Nhớ mang máng · {mastery_tag}"),
+        (QuestionType::SelfRecall, _) => format!("Tốt lắm · {mastery_tag}"),
         (_, FsrsRating::Again) => {
             if !active_question.meaning_vi.is_empty() {
                 format!("Đáp án: {} · Ôn lại sau 5p", active_question.meaning_vi)
@@ -1499,9 +1513,8 @@ pub fn submit_review_answer(
                 "Chưa nhớ · Sẽ ôn lại sau 5 phút".to_string()
             }
         }
-        (_, FsrsRating::Hard) if used_hint => "Đúng (có gợi ý) · Đã lưu FSRS".to_string(),
-        (_, FsrsRating::Hard) => "Đúng (nhớ chậm) · Ôn sớm hơn".to_string(),
-        _ => "Chính xác · Đã lưu FSRS".to_string(),
+        (_, FsrsRating::Hard) if used_hint => format!("Đúng (có gợi ý) · {mastery_tag}"),
+        _ => format!("Chính xác! {mastery_tag}"),
     };
 
     let hold_ms = if verified_correct {
