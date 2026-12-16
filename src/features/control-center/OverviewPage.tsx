@@ -391,6 +391,41 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           })}
         </div>
 
+        {/* CEFR Upper Ceiling Selector */}
+        <div>
+          <div className="text-[11.5px] font-medium text-slate-300 mb-2">
+            Giới hạn trình độ CEFR (lọc toàn bộ Overlay, Trắc nghiệm & Practice)
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'B1', title: 'B1 quay đầu (A1–B1)', desc: '950 từ nền tảng cơ bản' },
+                { id: 'B2', title: 'B2 quay đầu (A1–B2)', desc: '2,569 từ thiết yếu · Bỏ C1/C2' },
+                { id: null, title: 'Tất cả đến C2', desc: 'Đầy đủ 4,197 mục học thuật' },
+              ] as Array<{ id: string | null; title: string; desc: string }>
+            ).map((opt) => {
+              const currentCap = mode.maxCefrLevel ?? null;
+              const active = currentCap === opt.id;
+              return (
+                <button
+                  key={opt.id ?? 'all'}
+                  type="button"
+                  disabled={busyMode}
+                  onClick={() => void updateMode({ maxCefrLevel: opt.id })}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    active
+                      ? 'bg-sky-500/20 border-sky-400/55 text-white'
+                      : 'bg-white/[0.02] border-white/[0.07] text-slate-300 hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="text-[12px] font-semibold">{opt.title}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Modular Packs Toggle Pills */}
         <div>
           <div className="text-[11.5px] font-medium text-slate-300 mb-2">

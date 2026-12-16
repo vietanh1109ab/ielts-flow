@@ -62,6 +62,7 @@
 |---|---|---|
 | `Alt+1` | Bật/tắt chế độ **Kéo thả & Đổi kích thước** (kéo di chuyển, kéo góc hoặc bấm `−`/`+` để đổi cỡ) | Toàn hệ thống (tùy chỉnh được) |
 | `Alt+2` | **Ẩn / Hiện** khung nhanh | Toàn hệ thống (tùy chỉnh được) |
+| `Alt+3` | **Đọc lại phát âm** từ hiện tại ngay lập tức (không cướp focus) | Toàn hệ thống (tùy chỉnh được) |
 | `Alt+A` / `Alt+B` / `Alt+C` / `Alt+D` | Chọn nhanh đáp án trắc nghiệm (hoặc bấm trực tiếp bằng chuột) | Chỉ kích hoạt khi câu hỏi trắc nghiệm đang hiện |
 | `Alt+H` | Hiện gợi ý / Lật đáp án | Chỉ kích hoạt khi câu hỏi trắc nghiệm đang hiện |
 | `Alt+R` | Nghe lại phát âm UK | Chỉ kích hoạt khi câu hỏi trắc nghiệm đang hiện |
@@ -73,7 +74,7 @@
 ## Cài đặt & Sử dụng trên Windows 11
 
 ### Cách 1: Dùng bộ cài đặt Windows (Khuyên dùng)
-1. Chạy tệp cài đặt `IELTS Flow_1.2.0_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
+1. Chạy tệp cài đặt `IELTS Flow_1.2.1_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
 2. Cài đặt theo chế độ người dùng hiện tại (*Current User* — không yêu cầu quyền Administrator).
 3. Mở **IELTS Flow** từ Start Menu; biểu tượng nằm trên **System Tray** (khay hệ thống góc dưới phải).
 

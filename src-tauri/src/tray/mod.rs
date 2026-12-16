@@ -10,8 +10,9 @@ use crate::commands::control_center::open_control_center_window;
 use crate::commands::phase5::open_quick_dict_window;
 use crate::commands::{
     now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
-    sync_windows_and_broadcast, trigger_open_review, trigger_snooze_review, trigger_temporary_hide,
-    trigger_toggle_interactive, trigger_toggle_quick_hide, ManagedAppState,
+    sync_windows_and_broadcast, trigger_open_review, trigger_replay_current_audio,
+    trigger_snooze_review, trigger_temporary_hide, trigger_toggle_interactive,
+    trigger_toggle_quick_hide, ManagedAppState,
 };
 use crate::db::pack_repo::sync_builtin_stage_packs;
 use crate::hotkeys::HotkeyRegistrationReport;
@@ -86,6 +87,11 @@ pub fn setup_system_tray(
     } else {
         "Ẩn / Hiện ngay (Phím tắt bận — dùng Tray)".to_string()
     };
+    let replay_label = if !settings.hotkey_replay_audio.trim().is_empty() && hotkey_report.replay_audio_ok {
+        format!("🔊 Đọc lại từ hiện tại ({})", settings.hotkey_replay_audio)
+    } else {
+        "🔊 Đọc lại từ hiện tại".to_string()
+    };
     let quick_dict_label = if !settings.hotkey_quick_dict.trim().is_empty() && hotkey_report.quick_dict_ok {
         format!("Tra từ nhanh Offline ({})", settings.hotkey_quick_dict)
     } else {
@@ -117,6 +123,13 @@ pub fn setup_system_tray(
         app,
         "open_placement",
         "Kiểm tra trình độ từ vựng (Placement Test)",
+        true,
+        None::<&str>,
+    )?;
+    let replay_audio_item = MenuItem::with_id(
+        app,
+        "replay_current_audio",
+        replay_label,
         true,
         None::<&str>,
     )?;
@@ -459,6 +472,7 @@ pub fn setup_system_tray(
             &open_placement,
             &cc_sep,
             &toggle_vocab,
+            &replay_audio_item,
             &preview_review,
             &review_types_submenu,
             &toggle_interactive,
@@ -601,6 +615,9 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
                 _ => QuestionType::SelfRecall,
             };
             let _ = trigger_open_review(app, Some(qt), true);
+        }
+        "replay_current_audio" => {
+            trigger_replay_current_audio(app);
         }
         "toggle_interactive" => {
             let _ = trigger_toggle_interactive(app);

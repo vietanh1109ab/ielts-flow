@@ -450,6 +450,11 @@ export const VocabOverlayApp: React.FC = () => {
           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/10 text-slate-200 font-medium">
             {regionLabel}
           </span>
+          {settings.learningMode.maxCefrLevel && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/22 text-sky-200 font-semibold">
+              ≤ {settings.learningMode.maxCefrLevel}
+            </span>
+          )}
         </div>
 
         {/* Top-Right direct-click utility bar */}
@@ -938,8 +943,8 @@ export const VocabOverlayApp: React.FC = () => {
                     onClick={() => void handlePlayAudio('uk')}
                     title={
                       ukHasNativeVoice
-                        ? 'Phát âm Anh-Anh (UK offline)'
-                        : 'Phát âm UK (tạm dùng giọng US offline)'
+                        ? `Phát âm Anh-Anh (${settings.hotkeyReplayAudio || 'Alt+3'} đọc lại)`
+                        : `Phát âm UK — tạm dùng giọng US offline (${settings.hotkeyReplayAudio || 'Alt+3'} đọc lại)`
                     }
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/[0.09] hover:bg-sky-500/25 border border-white/10 text-sky-200 text-[11.5px] font-medium transition-colors cursor-pointer"
                   >
@@ -1109,7 +1114,7 @@ export const VocabOverlayApp: React.FC = () => {
                     <strong className="font-mono-num text-slate-100">
                       {dailyProgressCount}/{dailyProgressTarget}
                     </strong>{' '}
-                    từ mới
+                    từ mới · <span className="font-mono text-sky-300">{settings.hotkeyReplayAudio || 'Alt+3'}</span> đọc lại
                   </span>
                   <span>
                     Ôn tập:{' '}

@@ -79,6 +79,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
 
   const [hkInteractive, setHkInteractive] = useState(settings.hotkeyInteractive);
   const [hkQuickHide, setHkQuickHide] = useState(settings.hotkeyQuickHide);
+  const [hkReplayAudio, setHkReplayAudio] = useState(settings.hotkeyReplayAudio || 'Alt+3');
   const [hkQuickDict, setHkQuickDict] = useState(settings.hotkeyQuickDict);
   const [rotSec, setRotSec] = useState(settings.rotationIntervalSec);
   const [revMin, setRevMin] = useState<string>(
@@ -106,6 +107,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
     if (formDirty) return;
     setHkInteractive(settings.hotkeyInteractive);
     setHkQuickHide(settings.hotkeyQuickHide);
+    setHkReplayAudio(settings.hotkeyReplayAudio || 'Alt+3');
     setHkQuickDict(settings.hotkeyQuickDict);
     setRotSec(settings.rotationIntervalSec);
     setRevMin(settings.reviewIntervalMin !== null ? String(settings.reviewIntervalMin) : '');
@@ -117,6 +119,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
     formDirty,
     settings.hotkeyInteractive,
     settings.hotkeyQuickHide,
+    settings.hotkeyReplayAudio,
     settings.hotkeyQuickDict,
     settings.rotationIntervalSec,
     settings.reviewIntervalMin,
@@ -907,11 +910,59 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
           </div>
 
           <div className="pt-2 border-t border-white/[0.06] flex flex-col gap-2.5">
+            {/* Auto-Speak on Word Change + Default Accent */}
+            <div className="flex items-center justify-between gap-2 flex-wrap p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+              <button
+                type="button"
+                onClick={() =>
+                  void applyPatch(
+                    { autoSpeakOnWordChange: !settings.autoSpeakOnWordChange },
+                    !settings.autoSpeakOnWordChange
+                      ? 'Đã bật tự động đọc khi đổi từ'
+                      : 'Đã tắt tự động đọc khi đổi từ',
+                  )
+                }
+                className="flex items-center gap-2 text-[12px] font-medium text-white cursor-pointer"
+              >
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    settings.autoSpeakOnWordChange
+                      ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                      : 'bg-white/10 text-slate-400'
+                  }`}
+                >
+                  {settings.autoSpeakOnWordChange ? 'BẬT' : 'TẮT'}
+                </span>
+                <span>Tự động đọc phát âm mỗi khi đổi từ</span>
+              </button>
+              <div className="flex items-center gap-1">
+                {(['uk', 'us'] as const).map((acc) => (
+                  <button
+                    key={acc}
+                    type="button"
+                    onClick={() =>
+                      void applyPatch(
+                        { autoSpeakAccent: acc },
+                        `Đã đặt giọng tự đọc & Alt+3: ${acc.toUpperCase()}`,
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                      settings.autoSpeakAccent === acc
+                        ? 'bg-sky-500/25 border-sky-400/60 text-sky-100'
+                        : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {acc.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="flex items-center gap-1.5 text-[12px] text-slate-300 font-medium">
               <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
               <span>Phím tắt toàn cục</span>
             </div>
-            <div className="grid grid-cols-3 gap-2.5 text-[12px]">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[12px]">
               <label className="flex flex-col gap-1">
                 <span className="text-slate-400">Kéo thả & Đổi cỡ</span>
                 <input
@@ -937,10 +988,22 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-slate-400">Tra từ nhanh (tùy chọn)</span>
+                <span className="text-slate-400">Đọc lại từ</span>
                 <input
                   type="text"
-                  placeholder="Để trống = tắt"
+                  value={hkReplayAudio}
+                  onChange={(e) => {
+                    setFormDirty(true);
+                    setHkReplayAudio(e.target.value);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-slate-400">Tra từ nhanh</span>
+                <input
+                  type="text"
+                  placeholder="Trống = tắt"
                   value={hkQuickDict}
                   onChange={(e) => {
                     setFormDirty(true);
@@ -978,6 +1041,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                     snoozeMinutes: snoozeMin,
                     hotkeyInteractive: hkInteractive,
                     hotkeyQuickHide: hkQuickHide,
+                    hotkeyReplayAudio: hkReplayAudio,
                     hotkeyQuickDict: hkQuickDict,
                   },
                   'Đã lưu cấu hình tần suất & phím tắt',

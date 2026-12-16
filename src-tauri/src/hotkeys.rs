@@ -6,8 +6,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::commands::phase5::open_quick_dict_window;
 use crate::commands::{
-    trigger_enter_review_typing_focus, trigger_replay_review_audio, trigger_snooze_review,
-    trigger_toggle_interactive, trigger_toggle_quick_hide,
+    trigger_enter_review_typing_focus, trigger_replay_current_audio, trigger_replay_review_audio,
+    trigger_snooze_review, trigger_toggle_interactive, trigger_toggle_quick_hide,
 };
 use crate::learning::question_engine::QuestionType;
 use crate::overlay::config::AppSettings;
@@ -25,6 +25,7 @@ pub struct ReviewHotkeyActionPayload {
 pub struct HotkeyRegistrationReport {
     pub interactive_ok: bool,
     pub quick_hide_ok: bool,
+    pub replay_audio_ok: bool,
     pub quick_dict_ok: bool,
     pub warnings: Vec<String>,
 }
@@ -118,6 +119,39 @@ pub fn register_global_hotkeys(
             let msg = format!("Phím tắt Quick Hide không hợp lệ ({hide_str}): {e}");
             eprintln!("[IELTS Flow] Warning: {msg}");
             report.warnings.push(msg);
+        }
+    }
+
+    let replay_str = settings.hotkey_replay_audio.trim().to_string();
+    if replay_str.is_empty() {
+        report.replay_audio_ok = true;
+    } else {
+        match parse_shortcut_label(&replay_str) {
+            Ok(shortcut) => {
+                let res = gs.on_shortcut(shortcut, |app, _s, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        trigger_replay_current_audio(app);
+                    }
+                });
+                match res {
+                    Ok(()) => {
+                        report.replay_audio_ok = true;
+                        store.push(shortcut);
+                    }
+                    Err(e) => {
+                        let msg = format!(
+                            "Không đăng ký được phím tắt Đọc lại từ ({replay_str}): {e}. Dùng nút UK/US hoặc System Tray thay thế."
+                        );
+                        eprintln!("[IELTS Flow] Warning: {msg}");
+                        report.warnings.push(msg);
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = format!("Phím tắt Đọc lại từ không hợp lệ ({replay_str}): {e}");
+                eprintln!("[IELTS Flow] Warning: {msg}");
+                report.warnings.push(msg);
+            }
         }
     }
 
@@ -275,6 +309,8 @@ mod tests {
         let defaults = AppSettings::default();
         assert!(parse_shortcut_label(&defaults.hotkey_interactive).is_ok());
         assert!(parse_shortcut_label(&defaults.hotkey_quick_hide).is_ok());
+        assert!(parse_shortcut_label(&defaults.hotkey_replay_audio).is_ok());
+        assert_eq!(defaults.hotkey_replay_audio, "Alt+3");
 
         for qt in [
             QuestionType::EnToVi,
@@ -298,8 +334,10 @@ mod tests {
                 assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+T"));
                 assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+D"));
             }
-            // Never collide with Alt+1 (drag/resize) or Alt+2 (show/hide)
-            assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+1" || *c == "Alt+2"));
+            // Never collide with Alt+1 (drag/resize), Alt+2 (show/hide), or Alt+3 (replay audio)
+            assert!(!bindings
+                .iter()
+                .any(|(c, _, _)| *c == "Alt+1" || *c == "Alt+2" || *c == "Alt+3"));
         }
         assert!(parse_shortcut_label("NotAValid+Key+Combo!!!").is_err());
     }

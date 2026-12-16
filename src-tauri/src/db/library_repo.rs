@@ -4,6 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::migrations::DbError;
+use crate::db::pack_repo::query_eligible_word_ids;
 use crate::db::pack_repo::{import_custom_pack, CustomPackWordInput};
 use crate::learning::modes::LearningModeConfig;
 use crate::learning::scheduler::{epoch_to_ymd, get_daily_stats};
@@ -122,7 +123,12 @@ pub fn get_overview_dashboard(
     now_epoch: i64,
 ) -> Result<OverviewDashboardDto, DbError> {
     let stats = get_daily_stats(conn, mode, now_epoch)?;
-    let total_deck_size: i64 = conn.query_row("SELECT COUNT(*) FROM words", [], |r| r.get(0))?;
+    let total_deck_size: i64 = query_eligible_word_ids(conn, mode)
+        .map(|v| v.len() as i64)
+        .unwrap_or_else(|_| {
+            conn.query_row("SELECT COUNT(*) FROM words", [], |r| r.get(0))
+                .unwrap_or(0)
+        });
     let learning_total: i64 = conn.query_row(
         "SELECT COUNT(*) FROM user_word_state WHERE status IN ('priming', 'learning', 'relearning', 'reviewing', 'fast_track_verify')",
         [],
@@ -832,8 +838,14 @@ mod tests {
         record_active_review(&conn, 2, "vi_to_en", "practice_mode", FsrsRating::Good, 1900, false, now)
             .expect("rev today");
 
+        // Default mode enforces B2-and-below ceiling (~2,569 A1-B2 items)
         let dash = get_overview_dashboard(&conn, &LearningModeConfig::default(), now).expect("dash");
-        assert!(dash.total_deck_size >= 3800);
+        assert!(dash.total_deck_size >= 2000 && dash.total_deck_size < 3200);
+        // Removing CEFR ceiling restores full 4,197-item deck
+        let mut all_mode = LearningModeConfig::default();
+        all_mode.max_cefr_level = None;
+        let full_dash = get_overview_dashboard(&conn, &all_mode, now).expect("full dash");
+        assert!(full_dash.total_deck_size >= 3800);
         assert_eq!(dash.streak_days, 2);
         assert_eq!(dash.reviews_today, 1);
         assert_eq!(dash.daily_history.len(), 14);

@@ -1,6 +1,6 @@
 [package]
 name = "ielts-flow"
-version = "1.2.0"
+version = "1.2.1"
 description = "IELTS FLOW — Ambient Vocabulary Learning Desktop Application"
 authors = ["IELTS Flow"]
 edition = "2021"

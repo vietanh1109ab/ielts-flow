@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ai::AiConfig;
-use crate::audio::AudioCapabilityStatus;
+use crate::audio::{Accent, AudioCapabilityStatus};
 use crate::learning::modes::LearningModeConfig;
 use crate::learning::question_engine::ReviewQuestionDto;
 
@@ -164,7 +164,10 @@ pub struct AppSettings {
     pub interactive_timeout_sec: u32,
     pub hotkey_interactive: String,
     pub hotkey_quick_hide: String,
+    pub hotkey_replay_audio: String,
     pub hotkey_quick_dict: String,
+    pub auto_speak_on_word_change: bool,
+    pub auto_speak_accent: Accent,
     pub review_interval_min: Option<u32>,
     pub review_auto_hide_sec: u32,
     pub idle_threshold_sec: u32,
@@ -178,6 +181,7 @@ pub struct AppSettings {
     pub unified_single_overlay_v2: bool,
     pub borderless_frosted_v3: bool,
     pub crisp_frosted_v4: bool,
+    pub b2_and_audio_v5: bool,
     pub display_layout: DisplayLayout,
     pub always_interactive: bool,
     pub onboarding_completed_v2: bool,
@@ -198,7 +202,10 @@ impl Default for AppSettings {
             interactive_timeout_sec: 45,
             hotkey_interactive: "Alt+1".to_string(),
             hotkey_quick_hide: "Alt+2".to_string(),
+            hotkey_replay_audio: "Alt+3".to_string(),
             hotkey_quick_dict: String::new(),
+            auto_speak_on_word_change: true,
+            auto_speak_accent: Accent::Uk,
             review_interval_min: None,
             review_auto_hide_sec: 25,
             idle_threshold_sec: 90,
@@ -212,6 +219,7 @@ impl Default for AppSettings {
             unified_single_overlay_v2: true,
             borderless_frosted_v3: true,
             crisp_frosted_v4: true,
+            b2_and_audio_v5: true,
             display_layout: DisplayLayout::Widget,
             always_interactive: false,
             onboarding_completed_v2: false,

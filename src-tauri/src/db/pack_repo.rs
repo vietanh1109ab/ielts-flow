@@ -2,7 +2,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::db::migrations::DbError;
-use crate::learning::modes::LearningModeConfig;
+use crate::learning::modes::{cefr_within_max, LearningModeConfig};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +237,7 @@ pub fn query_eligible_word_ids(
                   JOIN vocab_packs vp ON vp.id = pw.pack_id
                   WHERE pw.word_id = w.id AND vp.pack_type = 'custom' AND vp.is_enabled = 1
                 ) AS in_enabled_custom,
+                w.cefr_ref,
                 w.frequency_rank
          FROM words w
          LEFT JOIN user_word_state u ON u.word_id = w.id
@@ -272,16 +273,20 @@ pub fn query_eligible_word_ids(
             r.get::<_, String>(3)?,
             r.get::<_, i64>(4)? != 0,
             r.get::<_, i64>(5)? != 0,
+            r.get::<_, String>(6)?,
         ))
     })?;
 
     let mut out = Vec::new();
     for row in rows {
-        let (id, item_type, stage, topic, is_custom, in_enabled_custom) = row?;
+        let (id, item_type, stage, topic, is_custom, in_enabled_custom, cefr_ref) = row?;
         if !mode.content_focus.matches_item_type(&item_type) {
             continue;
         }
         if !is_custom && !in_enabled_custom {
+            if !cefr_within_max(&cefr_ref, mode.max_cefr_level.as_deref()) {
+                continue;
+            }
             if !mode.active_stages.is_empty() && !mode.active_stages.iter().any(|s| s == &stage) {
                 continue;
             }
@@ -371,16 +376,53 @@ mod tests {
         ensure_core_dataset_seeded(&conn).expect("seed");
 
         let mut words_only = LearningModeConfig::default();
+        words_only.max_cefr_level = None;
         words_only.content_focus = ContentFocusMode::WordsOnly;
         let w_ids = query_eligible_word_ids(&conn, &words_only).expect("words only");
         assert!(w_ids.len() >= 2100);
         assert!(w_ids.iter().all(|(_, t)| t == "word"));
 
         let mut phrases_only = LearningModeConfig::default();
+        phrases_only.max_cefr_level = None;
         phrases_only.content_focus = ContentFocusMode::PhrasesAndChunks;
         let p_ids = query_eligible_word_ids(&conn, &phrases_only).expect("phrases only");
         assert!(p_ids.len() >= 1400);
         assert!(p_ids.iter().all(|(_, t)| t != "word"));
+    }
+
+    #[test]
+    fn test_max_cefr_b2_strictly_excludes_c1_and_c2() {
+        let conn = Connection::open_in_memory().expect("mem db");
+        run_migrations(&conn).expect("migrations");
+        ensure_core_dataset_seeded(&conn).expect("seed");
+
+        // Default LearningModeConfig enforces max_cefr_level = Some("B2")
+        let b2_mode = LearningModeConfig::default();
+        assert_eq!(b2_mode.max_cefr_level.as_deref(), Some("B2"));
+        let eligible = query_eligible_word_ids(&conn, &b2_mode).expect("query b2");
+        assert!(eligible.len() >= 2000, "B2 pool should retain 2000+ A1-B2 items");
+
+        for (wid, _) in &eligible {
+            let cefr: String = conn
+                .query_row("SELECT cefr_ref FROM words WHERE id = ?1", [wid], |r| r.get(0))
+                .expect("cefr");
+            assert!(
+                matches!(cefr.as_str(), "A1" | "A2" | "B1" | "B2"),
+                "Found non-B2 word id={wid} cefr={cefr} inside B2 ceiling pool!"
+            );
+        }
+
+        // B1 cap must exclude B2, C1, C2
+        let mut b1_mode = b2_mode.clone();
+        b1_mode.max_cefr_level = Some("B1".to_string());
+        let b1_eligible = query_eligible_word_ids(&conn, &b1_mode).expect("query b1");
+        assert!(b1_eligible.len() < eligible.len() && b1_eligible.len() >= 500);
+        for (wid, _) in &b1_eligible {
+            let cefr: String = conn
+                .query_row("SELECT cefr_ref FROM words WHERE id = ?1", [wid], |r| r.get(0))
+                .expect("cefr");
+            assert!(matches!(cefr.as_str(), "A1" | "A2" | "B1"));
+        }
     }
 
     #[test]

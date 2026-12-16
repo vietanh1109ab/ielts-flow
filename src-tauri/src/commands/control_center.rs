@@ -15,8 +15,9 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::audio::piper_installer::install_piper_voice_pack;
 use crate::audio::Accent;
 use crate::commands::{
-    now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
-    sync_windows_and_broadcast, ManagedAppState, ReviewSubmissionResult,
+    maybe_auto_speak_current_word, now_epoch_secs, persist_current_settings,
+    refresh_word_for_active_mode, sync_windows_and_broadcast, ManagedAppState,
+    ReviewSubmissionResult,
 };
 use crate::db::backup::{create_snapshot_backup, MAX_ROLLING_BACKUPS};
 use crate::db::migrations::run_migrations;
@@ -160,6 +161,7 @@ pub fn complete_onboarding_cmd(
     persist_current_settings(&state)?;
     refresh_word_for_active_mode(&state);
     let payload = sync_windows_and_broadcast(&app);
+    maybe_auto_speak_current_word(&app, 0);
 
     if setup.close_wizard.unwrap_or(true) {
         let app_for_main = app.clone();
@@ -458,7 +460,10 @@ pub struct StudioSettingsPatch {
     pub snooze_minutes: Option<u32>,
     pub hotkey_interactive: Option<String>,
     pub hotkey_quick_hide: Option<String>,
+    pub hotkey_replay_audio: Option<String>,
     pub hotkey_quick_dict: Option<String>,
+    pub auto_speak_on_word_change: Option<bool>,
+    pub auto_speak_accent: Option<Accent>,
     pub vocab_visible: Option<bool>,
     pub vocab_locked: Option<bool>,
     pub vocab_anchor: Option<AnchorCorner>,
@@ -540,6 +545,19 @@ pub fn update_studio_settings_cmd(
                 s.hotkey_quick_hide = trimmed;
                 hotkeys_changed = true;
             }
+        }
+        if let Some(hr) = patch.hotkey_replay_audio {
+            let trimmed = hr.trim().to_string();
+            if trimmed != s.hotkey_replay_audio {
+                s.hotkey_replay_audio = trimmed;
+                hotkeys_changed = true;
+            }
+        }
+        if let Some(auto_sp) = patch.auto_speak_on_word_change {
+            s.auto_speak_on_word_change = auto_sp;
+        }
+        if let Some(acc) = patch.auto_speak_accent {
+            s.auto_speak_accent = acc;
         }
         if let Some(hd) = patch.hotkey_quick_dict {
             let trimmed = hd.trim().to_string();

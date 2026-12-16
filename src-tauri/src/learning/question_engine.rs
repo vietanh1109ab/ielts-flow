@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::migrations::DbError;
 use crate::db::pack_repo::query_eligible_word_ids;
-use crate::learning::modes::LearningModeConfig;
+use crate::learning::modes::{cefr_rank, LearningModeConfig};
 use crate::learning::scheduler::load_word_card_by_id;
 use crate::overlay::config::{ReviewOptionDto, WordCardDto};
 
@@ -598,7 +598,7 @@ fn select_smart_distractors(
     };
 
     let mut stmt = conn.prepare(
-        "SELECT lemma, pos, meaning_vi_short, stage, topic, frequency_rank
+        "SELECT lemma, pos, meaning_vi_short, stage, topic, frequency_rank, cefr_ref
          FROM words
          WHERE id != ?1
            AND item_type = ?2
@@ -607,24 +607,31 @@ fn select_smart_distractors(
            CASE WHEN stage = ?4 THEN 0 ELSE 1 END ASC,
            ABS(frequency_rank - ?5) ASC,
            id ASC
-         LIMIT 48",
+         LIMIT 64",
     )?;
 
+    let target_cefr_cap = cefr_rank(&target.cefr_ref).max(4);
     let pool: Vec<DistractorCandidate> = stmt
         .query_map(
             params![target.id, query_item_type, preferred_pos, target.stage, target_freq],
             |r| {
-                Ok(DistractorCandidate {
-                    lemma: r.get(0)?,
-                    pos: r.get(1)?,
-                    meaning_vi: r.get(2)?,
-                    stage: r.get(3)?,
-                    topic: r.get(4)?,
-                    frequency_rank: r.get(5)?,
-                })
+                let cefr: String = r.get(6)?;
+                Ok((
+                    DistractorCandidate {
+                        lemma: r.get(0)?,
+                        pos: r.get(1)?,
+                        meaning_vi: r.get(2)?,
+                        stage: r.get(3)?,
+                        topic: r.get(4)?,
+                        frequency_rank: r.get(5)?,
+                    },
+                    cefr,
+                ))
             },
         )?
         .filter_map(|r| r.ok())
+        .filter(|(_, cefr)| cefr_rank(cefr) <= target_cefr_cap)
+        .map(|(cand, _)| cand)
         .collect();
 
     let mut filtered: Vec<DistractorCandidate> = pool

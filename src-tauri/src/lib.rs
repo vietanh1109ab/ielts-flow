@@ -34,12 +34,12 @@ use crate::commands::phase5::{
 use crate::commands::{
     advance_ambient_word_scheduled, dismiss_review_preview, enter_review_typing_focus,
     exit_review_typing_focus, get_bootstrap_state, import_custom_vocab_pack, list_vocab_packs,
-    now_epoch_secs, play_word_audio, resize_overlay_by, restore_overlays, save_overlay_rect,
-    set_frame_theme, set_learning_mode, set_vocab_mode, snooze_review, submit_review_answer,
-    submit_review_preview_answer, sync_windows_and_broadcast, temporary_hide_overlays,
-    toggle_interactive_mode, toggle_position_lock, toggle_vocab_pack, trigger_open_review,
-    trigger_review_now, vocab_mark_status, vocab_navigate, vocab_toggle_favorite, ManagedAppState,
-    VOCAB_WINDOW_LABEL,
+    maybe_auto_speak_current_word, now_epoch_secs, play_word_audio, resize_overlay_by,
+    restore_overlays, save_overlay_rect, set_frame_theme, set_learning_mode, set_vocab_mode,
+    snooze_review, submit_review_answer, submit_review_preview_answer, sync_windows_and_broadcast,
+    temporary_hide_overlays, toggle_interactive_mode, toggle_position_lock, toggle_vocab_pack,
+    trigger_open_review, trigger_review_now, vocab_mark_status, vocab_navigate,
+    vocab_toggle_favorite, ManagedAppState, VOCAB_WINDOW_LABEL,
 };
 use crate::db::backup::{create_snapshot_backup, MAX_ROLLING_BACKUPS};
 use crate::db::dict_repo::seed_offline_dict_on_separate_connection;
@@ -221,8 +221,14 @@ pub fn run() {
                     };
                     if should_advance {
                         let managed = vocab_app.state::<ManagedAppState>();
+                        let prev_id = managed
+                            .runtime
+                            .lock()
+                            .expect("runtime lock")
+                            .current_word_id;
                         advance_ambient_word_scheduled(&managed, 1);
                         let _ = sync_windows_and_broadcast(&vocab_app);
+                        maybe_auto_speak_current_word(&vocab_app, prev_id);
                     }
                 }
             });
@@ -336,6 +342,13 @@ pub fn run() {
                     if open_quiz_arg {
                         let _ = trigger_open_review(&cli_app, None, true);
                     }
+                });
+            } else {
+                // Direct launch into live overlay: speak the initial word once UI settles!
+                let init_audio_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(850)).await;
+                    maybe_auto_speak_current_word(&init_audio_app, 0);
                 });
             }
 

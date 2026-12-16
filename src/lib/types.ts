@@ -101,6 +101,7 @@ export interface LearningModeConfig {
   contentFocus: ContentFocusMode;
   activeStages: string[];
   activeTopics: string[];
+  maxCefrLevel?: string | null;
   dailyNewOverride: number | null;
 }
 
@@ -132,7 +133,10 @@ export interface AppSettings {
   interactiveTimeoutSec: number;
   hotkeyInteractive: string;
   hotkeyQuickHide: string;
+  hotkeyReplayAudio: string;
   hotkeyQuickDict: string;
+  autoSpeakOnWordChange: boolean;
+  autoSpeakAccent: Accent;
   reviewIntervalMin: number | null;
   reviewAutoHideSec: number;
   idleThresholdSec: number;
@@ -354,7 +358,10 @@ export interface StudioSettingsPatch {
   snoozeMinutes?: number;
   hotkeyInteractive?: string;
   hotkeyQuickHide?: string;
+  hotkeyReplayAudio?: string;
   hotkeyQuickDict?: string;
+  autoSpeakOnWordChange?: boolean;
+  autoSpeakAccent?: Accent;
   vocabVisible?: boolean;
   vocabLocked?: boolean;
   vocabAnchor?: AnchorCorner;

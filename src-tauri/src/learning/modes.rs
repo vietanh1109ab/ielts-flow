@@ -80,6 +80,31 @@ impl ContentFocusMode {
     }
 }
 
+/// Maps a CEFR label (`A1`..`C2`) to an ordinal rank (`1..=6`).
+pub fn cefr_rank(cefr: &str) -> u8 {
+    match cefr.trim().to_ascii_uppercase().as_str() {
+        "A1" => 1,
+        "A2" => 2,
+        "B1" => 3,
+        "B2" => 4,
+        "C1" => 5,
+        "C2" => 6,
+        _ => 4,
+    }
+}
+
+/// Returns `true` when `word_cefr` is at or below `max_cefr` (e.g. `Some("B2")` allows A1, A2, B1, B2
+/// and strictly excludes C1 & C2). `None`, `""`, or `"ALL"` allows every CEFR level.
+pub fn cefr_within_max(word_cefr: &str, max_cefr: Option<&str>) -> bool {
+    let Some(cap) = max_cefr.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    if cap.eq_ignore_ascii_case("ALL") || cap.eq_ignore_ascii_case("C2") {
+        return true;
+    }
+    cefr_rank(word_cefr) <= cefr_rank(cap)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LearningModeConfig {
@@ -87,6 +112,8 @@ pub struct LearningModeConfig {
     pub content_focus: ContentFocusMode,
     pub active_stages: Vec<String>,
     pub active_topics: Vec<String>,
+    /// Optional CEFR upper bound (e.g. `Some("B2")` = only A1, A2, B1, B2; excludes C1 & C2).
+    pub max_cefr_level: Option<String>,
     pub daily_new_override: Option<usize>,
 }
 
@@ -115,6 +142,7 @@ impl Default for LearningModeConfig {
                 "Daily Life".to_string(),
                 "Media".to_string(),
             ],
+            max_cefr_level: Some("B2".to_string()),
             daily_new_override: None,
         }
     }

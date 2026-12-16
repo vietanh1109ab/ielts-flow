@@ -113,6 +113,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [contentFocus, setContentFocus] = useState<ContentFocusMode>(
     settings.learningMode.contentFocus,
   );
+  const [maxCefrLevel, setMaxCefrLevel] = useState<string | null>(
+    settings.learningMode.maxCefrLevel !== undefined
+      ? settings.learningMode.maxCefrLevel
+      : 'B2',
+  );
 
   // Preload all 12 WebP studio artworks during Step 1 so Step 2 Gallery renders instantaneously (0ms flash!)
   useEffect(() => {
@@ -256,6 +261,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           ...settings.learningMode,
           intensity,
           contentFocus,
+          maxCefrLevel,
         },
         closeWizard: opts.closeWizard,
       });
@@ -864,33 +870,74 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               STEP 3 — LEARNING INTENSITY, FOCUS & SUMMARY LAUNCH
               =============================================================== */}
           {step === 3 && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Left 7 cols: Intensity & Content Focus */}
-              <div className="lg:col-span-7 flex flex-col gap-4">
-                <section className="rounded-2xl bg-[#111625]/90 border border-white/[0.08] p-4 flex flex-col gap-2.5">
-                  <div className="text-[13.5px] font-semibold text-white flex items-center gap-2">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Left 7 cols: Intensity, CEFR Ceiling & Content Focus */}
+              <div className="lg:col-span-7 flex flex-col gap-3">
+                <section className="rounded-2xl bg-[#111625]/90 border border-white/[0.08] p-3.5 flex flex-col gap-2">
+                  <div className="text-[13px] font-semibold text-white flex items-center gap-2">
                     <Zap className="w-4 h-4 text-amber-300" />
                     <span>Nhịp độ học hằng ngày</span>
                   </div>
-                  <div className="grid grid-cols-1 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     {INTENSITY_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
                         onClick={() => setIntensity(opt.id)}
-                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1 ${
                           intensity === opt.id
                             ? 'bg-indigo-500/22 border-indigo-400/60 text-white'
                             : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[13px] font-semibold">{opt.title}</span>
-                          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-white/10 text-indigo-200">
+                        <div>
+                          <div className="text-[12.5px] font-semibold leading-tight">{opt.title}</div>
+                          <span className="inline-block text-[9.5px] px-1.5 py-0.5 mt-1 rounded-full bg-white/10 text-indigo-200">
                             {opt.badge}
                           </span>
                         </div>
-                        <p className="text-[11.5px] text-slate-400 mt-0.5">{opt.desc}</p>
+                        <p className="text-[10.5px] text-slate-400 leading-snug">{opt.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="rounded-2xl bg-[#111625]/90 border border-white/[0.08] p-3.5 flex flex-col gap-2">
+                  <div className="text-[13px] font-semibold text-white">
+                    Giới hạn trình độ CEFR (Tránh từ quá khó)
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'B2',
+                          title: 'B2 quay đầu (A1–B2)',
+                          desc: 'Khuyên dùng · 2,569 từ & cụm thiết yếu, bỏ C1/C2.',
+                        },
+                        {
+                          id: 'B1',
+                          title: 'B1 quay đầu (A1–B1)',
+                          desc: '950 từ nền tảng giao tiếp & cơ bản.',
+                        },
+                        {
+                          id: null,
+                          title: 'Tất cả đến C2',
+                          desc: 'Toàn bộ 4,197 mục học thuật nâng cao.',
+                        },
+                      ] as Array<{ id: string | null; title: string; desc: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id ?? 'all'}
+                        type="button"
+                        onClick={() => setMaxCefrLevel(opt.id)}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          maxCefrLevel === opt.id
+                            ? 'bg-sky-500/20 border-sky-400/60 text-white'
+                            : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <div className="text-[12px] font-semibold leading-snug">{opt.title}</div>
+                        <p className="text-[10.5px] text-slate-400 mt-0.5 leading-snug">{opt.desc}</p>
                       </button>
                     ))}
                   </div>
@@ -898,7 +945,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
                 <section className="rounded-2xl bg-[#111625]/90 border border-white/[0.08] p-4 flex flex-col gap-2.5">
                   <div className="text-[13.5px] font-semibold text-white">
-                    Trọng tâm nội dung (Kho 4,197 từ & cụm từ IELTS)
+                    Trọng tâm nội dung học
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {FOCUS_OPTIONS.map((opt) => (
@@ -988,10 +1035,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                           : 'Click-through (Nhấn Alt+1 khi cần)'}
                       </dd>
                     </div>
+                    <div className="flex items-center justify-between gap-2 py-1 border-b border-white/[0.06]">
+                      <dt className="text-slate-400">Trình độ CEFR</dt>
+                      <dd className="text-sky-300 font-semibold text-right">
+                        {maxCefrLevel === 'B2'
+                          ? 'B2 quay đầu (A1–B2)'
+                          : maxCefrLevel === 'B1'
+                            ? 'B1 quay đầu (A1–B1)'
+                            : 'Tất cả đến C2'}
+                      </dd>
+                    </div>
                     <div className="flex items-center justify-between gap-2 py-1">
-                      <dt className="text-slate-400">Phím tắt ẩn/hiện</dt>
-                      <dd className="font-mono text-indigo-200">
-                        {settings.hotkeyQuickHide}
+                      <dt className="text-slate-400">Phát âm & Phím tắt</dt>
+                      <dd className="font-mono text-indigo-200 text-right">
+                        Tự đọc · {settings.hotkeyReplayAudio || 'Alt+3'} đọc lại · {settings.hotkeyQuickHide} ẩn
                       </dd>
                     </div>
                   </dl>

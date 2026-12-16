@@ -12,8 +12,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::ai::has_api_key_secure;
 use crate::audio::{Accent, AudioPlayResponse, AudioService};
 use crate::db::pack_repo::{
-    import_custom_pack, list_packs, set_pack_enabled, sync_builtin_stage_packs,
-    CustomPackWordInput, VocabPackDto,
+    import_custom_pack, list_packs, query_eligible_word_ids, set_pack_enabled,
+    sync_builtin_stage_packs, CustomPackWordInput, VocabPackDto,
 };
 use crate::db::settings_repo::{save_settings, toggle_word_favorite};
 use crate::db::Database;
@@ -238,7 +238,9 @@ fn build_sync_snapshot(managed: &ManagedAppState) -> SyncSnapshot {
                 mastered_total: 0,
             },
         );
-        let deck_size = total_word_count(conn).unwrap_or(0);
+        let deck_size = query_eligible_word_ids(conn, &settings.learning_mode)
+            .map(|v| v.len())
+            .unwrap_or_else(|_| total_word_count(conn).unwrap_or(0));
         (word, daily, deck_size)
     };
 
@@ -351,10 +353,11 @@ pub fn refresh_word_for_active_mode(managed: &ManagedAppState) {
         .expect("settings lock")
         .learning_mode
         .clone();
-    let (current_id, rotation_step) = {
-        let rt = managed.runtime.lock().expect("runtime lock");
-        (rt.current_word_id, rt.rotation_step)
-    };
+    let rotation_step = managed
+        .runtime
+        .lock()
+        .expect("runtime lock")
+        .rotation_step;
 
     let now = now_epoch_secs();
     let next_word = {
@@ -366,14 +369,104 @@ pub fn refresh_word_for_active_mode(managed: &ManagedAppState) {
 
     let mut rt = managed.runtime.lock().expect("runtime lock");
     if let Some(word) = next_word {
-        if word.id != current_id {
-            rt.push_next_word(word.id, now);
-        } else {
-            rt.current_word_shown_epoch = now;
-        }
+        // Clear stale history so narrowing CEFR (e.g. C2 -> B2) never lets "Trước" step back into excluded words!
+        rt.word_history.clear();
+        rt.word_history_pos = 0;
+        rt.push_next_word(word.id, now);
     } else {
+        rt.word_history.clear();
+        rt.word_history_pos = 0;
         rt.current_word_id = 0;
         rt.current_word_shown_epoch = now;
+    }
+}
+
+/// Automatically pronounces the newly displayed word when `auto_speak_on_word_change` is enabled
+/// and the Vocabulary Overlay is actively visible (never speaks while hidden, Smart-Hidden, DND, or quizzing).
+pub fn maybe_auto_speak_current_word(app: &AppHandle, prev_word_id: i64) {
+    let managed = app.state::<ManagedAppState>();
+    let now = now_epoch_secs();
+    let (should_speak, accent, current_id) = {
+        let s = managed.settings.lock().expect("settings lock");
+        let rt = managed.runtime.lock().expect("runtime lock");
+        let in_dnd = s.dnd_until_epoch.map(|u| now < u).unwrap_or(false);
+        let ok = s.auto_speak_on_word_change
+            && s.onboarding_completed_v2
+            && s.vocab_overlay.visible
+            && !rt.temporarily_hidden
+            && !rt.smart_hide_vocab
+            && !rt.review_visible
+            && !in_dnd
+            && rt.current_word_id > 0
+            && rt.current_word_id != prev_word_id;
+        (ok, s.auto_speak_accent, rt.current_word_id)
+    };
+    if !should_speak {
+        return;
+    }
+    let lemma_opt = {
+        let db = managed.db.lock().expect("db lock");
+        load_word_card_by_id(db.conn(), current_id)
+            .ok()
+            .flatten()
+            .map(|c| c.lemma)
+    };
+    if let Some(lemma) = lemma_opt {
+        let _ = managed.audio.play_async(lemma, accent);
+    }
+}
+
+/// Global replay hotkey (`Alt+3`) & Tray handler: speaks the currently displayed word immediately
+/// without ever stealing keyboard focus from the user's active window.
+pub fn trigger_replay_current_audio(app: &AppHandle) {
+    let managed = app.state::<ManagedAppState>();
+    let accent = managed
+        .settings
+        .lock()
+        .expect("settings lock")
+        .auto_speak_accent;
+
+    let (review_active, review_lemma_if_allowed, current_id) = {
+        let rt = managed.runtime.lock().expect("runtime lock");
+        if rt.review_visible {
+            let allowed = rt.active_review_question.as_ref().and_then(|q| {
+                let hides_answer = !rt.review_feedback_pending
+                    && matches!(
+                        q.question_type,
+                        QuestionType::ViToEn
+                            | QuestionType::SentenceCloze
+                            | QuestionType::CollocationMatch
+                    );
+                if hides_answer {
+                    None
+                } else {
+                    Some(q.lemma.clone())
+                }
+            });
+            (true, allowed, rt.current_word_id)
+        } else {
+            (false, None, rt.current_word_id)
+        }
+    };
+
+    if review_active {
+        if let Some(text) = review_lemma_if_allowed {
+            let _ = managed.audio.play_async(text, accent);
+        }
+        return;
+    }
+
+    if current_id > 0 {
+        let lemma_opt = {
+            let db = managed.db.lock().expect("db lock");
+            load_word_card_by_id(db.conn(), current_id)
+                .ok()
+                .flatten()
+                .map(|c| c.lemma)
+        };
+        if let Some(lemma) = lemma_opt {
+            let _ = managed.audio.play_async(lemma, accent);
+        }
     }
 }
 
@@ -970,10 +1063,17 @@ pub fn set_learning_mode(
         let db = state.db.lock().expect("db lock");
         sync_builtin_stage_packs(db.conn(), &stages).map_err(|e| e.to_string())?;
     }
+    let prev_id = state
+        .runtime
+        .lock()
+        .expect("runtime lock")
+        .current_word_id;
     persist_current_settings(&state)?;
     refresh_word_for_active_mode(&state);
     refresh_interactive_deadline(&app);
-    Ok(sync_windows_and_broadcast(&app))
+    let payload = sync_windows_and_broadcast(&app);
+    maybe_auto_speak_current_word(&app, prev_id);
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -1021,12 +1121,19 @@ pub fn toggle_vocab_pack(
         }
         persist_current_settings(&state)?;
     }
+    let prev_id = state
+        .runtime
+        .lock()
+        .expect("runtime lock")
+        .current_word_id;
     {
         let db = state.db.lock().expect("db lock");
         set_pack_enabled(db.conn(), &slug, enabled).map_err(|e| e.to_string())?;
     }
     refresh_word_for_active_mode(&state);
-    Ok(sync_windows_and_broadcast(&app))
+    let payload = sync_windows_and_broadcast(&app);
+    maybe_auto_speak_current_word(&app, prev_id);
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -1183,6 +1290,11 @@ pub fn vocab_navigate(
     state: State<'_, ManagedAppState>,
     delta: i32,
 ) -> UiSyncPayload {
+    let prev_id = state
+        .runtime
+        .lock()
+        .expect("runtime lock")
+        .current_word_id;
     let now = now_epoch_secs();
     if delta < 0 {
         let mut rt = state.runtime.lock().expect("runtime lock");
@@ -1197,7 +1309,9 @@ pub fn vocab_navigate(
         }
     }
     refresh_interactive_deadline(&app);
-    sync_windows_and_broadcast(&app)
+    let payload = sync_windows_and_broadcast(&app);
+    maybe_auto_speak_current_word(&app, prev_id);
+    payload
 }
 
 #[tauri::command]

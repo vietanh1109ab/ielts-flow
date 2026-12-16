@@ -48,6 +48,16 @@ pub fn load_settings(conn: &Connection) -> Result<AppSettings, DbError> {
                 parsed.crisp_frosted_v4 = true;
                 migrated = true;
             }
+            // One-time upgrade for v5: B2-and-below default CEFR ceiling + auto-speak on word change + Alt+3 replay!
+            if !json.contains("\"b2AndAudioV5\"") {
+                parsed.learning_mode.max_cefr_level = Some("B2".to_string());
+                parsed.auto_speak_on_word_change = true;
+                if parsed.hotkey_replay_audio.trim().is_empty() {
+                    parsed.hotkey_replay_audio = "Alt+3".to_string();
+                }
+                parsed.b2_and_audio_v5 = true;
+                migrated = true;
+            }
             if migrated {
                 let _ = save_settings(conn, &parsed);
             }
