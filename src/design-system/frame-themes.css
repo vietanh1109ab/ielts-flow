@@ -1,0 +1,205 @@
+/* 8 Switchable Overlay Frame Themes (Classic A-D + Non-Rectangular E-H) */
+
+.overlay-card {
+  position: relative;
+  background-color: rgba(var(--bg-overlay-rgb), var(--overlay-opacity));
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 var(--border-specular);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.overlay-card[data-interactive='true'] {
+  border-color: rgba(129, 140, 248, 0.78);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(99, 102, 241, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* OPTION A — OBSIDIAN GLASS */
+.overlay-card[data-frame-theme='obsidian_glass'] {
+  border-radius: 14px;
+  border-color: rgba(255, 255, 255, 0.11);
+}
+
+/* OPTION B — CHIBI OWL BUDDY */
+.overlay-card[data-frame-theme='chibi_owl'] {
+  border-radius: 18px;
+  border-color: rgba(139, 147, 255, 0.28);
+  box-shadow:
+    0 14px 34px rgba(10, 12, 26, 0.5),
+    0 0 18px rgba(99, 102, 241, 0.12),
+    inset 0 1px 0 rgba(199, 210, 254, 0.22);
+}
+
+/* OPTION C — DYNAMIC CAPSULE */
+.overlay-card[data-frame-theme='dynamic_capsule'] {
+  border-radius: 20px;
+  border-color: rgba(255, 255, 255, 0.10);
+  overflow: hidden;
+}
+
+.overlay-card[data-frame-theme='dynamic_capsule']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, #34d399 0%, #6366f1 100%);
+}
+
+/* OPTION D — COZY CHIBI CAT */
+.overlay-card[data-frame-theme='cozy_chibi_cat'] {
+  border-radius: 17px;
+  border-color: rgba(246, 200, 132, 0.34);
+  box-shadow:
+    0 14px 34px rgba(15, 12, 24, 0.52),
+    0 0 0 1px rgba(167, 139, 250, 0.18),
+    inset 0 0 0 1px rgba(251, 191, 36, 0.12);
+}
+
+/* ==========================================================================
+   NON-RECTANGULAR SILHOUETTES (OPTIONS E, F, G, H — Google Flow Renders)
+   ========================================================================== */
+
+/* OPTION E — CHIBI FOX SPEECH BUBBLE */
+.fox-speech-bubble {
+  position: relative;
+  background: linear-gradient(
+    145deg,
+    rgba(24, 30, 44, var(--overlay-opacity)) 0%,
+    rgba(16, 19, 32, calc(var(--overlay-opacity) + 0.04)) 100%
+  );
+  border-radius: 34px 30px 28px 34px / 28px 32px 26px 30px;
+  border: 1.5px solid rgba(154, 216, 244, 0.42);
+  box-shadow:
+    0 14px 34px rgba(4, 8, 20, 0.55),
+    0 0 22px rgba(129, 140, 248, 0.16),
+    inset 0 1.5px 0 rgba(186, 230, 253, 0.28),
+    inset 0 -1px 0 rgba(192, 132, 252, 0.22);
+}
+
+.fox-speech-bubble[data-interactive='true'] {
+  border-color: rgba(103, 232, 249, 0.85);
+  box-shadow:
+    0 14px 36px rgba(4, 8, 20, 0.6),
+    0 0 0 1.5px rgba(99, 102, 241, 0.55),
+    0 0 24px rgba(56, 189, 248, 0.22);
+}
+
+.fox-thought-bubble {
+  background: linear-gradient(
+    145deg,
+    rgba(24, 30, 44, var(--overlay-opacity)) 0%,
+    rgba(16, 19, 32, calc(var(--overlay-opacity) + 0.04)) 100%
+  );
+  border-radius: 32px 32px 28px 18px / 28px 28px 24px 22px;
+  border: 1.5px solid rgba(165, 212, 248, 0.45);
+  box-shadow:
+    0 10px 26px rgba(4, 8, 20, 0.5),
+    inset 0 1.5px 0 rgba(224, 242, 254, 0.28);
+}
+
+/* OPTION F — CHAMFERED SCI-FI HUD SHARD */
+.chamfer-vocab-shell {
+  clip-path: polygon(
+    22px 0%,
+    calc(100% - 14px) 0%,
+    100% 14px,
+    100% calc(100% - 22px),
+    calc(100% - 22px) 100%,
+    14px 100%,
+    0% calc(100% - 14px),
+    0% 22px
+  );
+}
+
+.chamfer-review-shell {
+  clip-path: polygon(
+    14px 0%,
+    calc(100% - 24px) 0%,
+    100% 24px,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    22px 100%,
+    0% calc(100% - 22px),
+    0% 14px
+  );
+}
+
+.chamfer-cap {
+  clip-path: polygon(10px 0%, calc(100% - 10px) 0%, 100% 100%, 0% 100%);
+}
+
+.chamfer-shard-pill {
+  clip-path: polygon(10px 0%, 100% 0%, calc(100% - 10px) 100%, 0% 100%);
+}
+
+.chamfer-answer-plate {
+  clip-path: polygon(10px 0%, 100% 0%, calc(100% - 10px) 100%, 0% 100%);
+}
+
+/* OPTION H — SWALLOWTAIL RIBBON BOOKMARK */
+.ribbon-vocab-shell {
+  clip-path: polygon(22px 0%, 100% 0%, 100% 100%, 22px 100%, 0% 50%);
+}
+
+.ribbon-review-shell {
+  clip-path: polygon(0% 0%, calc(100% - 22px) 0%, 100% 50%, calc(100% - 22px) 100%, 0% 100%);
+}
+
+.ribbon-answer-strip {
+  clip-path: polygon(0% 0%, calc(100% - 12px) 0%, 100% 50%, calc(100% - 12px) 100%, 0% 100%);
+}
+
+.chibi-mascot {
+  pointer-events: none;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+}
+
+.progress-track {
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  overflow: hidden;
+}
+
+.progress-fill-default {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6366f1 0%, #818cf8 100%);
+  transition: width 260ms ease;
+}
+
+.progress-fill-cozy {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #a78bfa 100%);
+  transition: width 260ms ease;
+}
+
+.progress-fill-capsule {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34d399 0%, #6366f1 100%);
+  transition: width 260ms ease;
+}
+
+.progress-fill-hud {
+  height: 100%;
+  background: linear-gradient(90deg, #22d3ee 0%, #818cf8 100%);
+  transition: width 260ms ease;
+}
+
+.progress-fill-ribbon {
+  height: 100%;
+  background: linear-gradient(90deg, #d4af37 0%, #f5d782 100%);
+  transition: width 260ms ease;
+}

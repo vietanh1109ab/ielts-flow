@@ -1,0 +1,302 @@
+use serde::{Deserialize, Serialize};
+
+use crate::audio::AudioCapabilityStatus;
+use crate::learning::modes::LearningModeConfig;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameTheme {
+    ObsidianGlass,
+    ChibiOwl,
+    DynamicCapsule,
+    CozyChibiCat,
+    ChibiFoxBubble,
+    ChamferHud,
+    FrostedCloud,
+    RibbonBookmark,
+}
+
+impl Default for FrameTheme {
+    fn default() -> Self {
+        Self::ChibiFoxBubble
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorScheme {
+    Dark,
+    Light,
+}
+
+impl Default for ColorScheme {
+    fn default() -> Self {
+        Self::Dark
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VocabDisplayMode {
+    Micro,
+    Compact,
+    Full,
+}
+
+impl Default for VocabDisplayMode {
+    fn default() -> Self {
+        Self::Compact
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorCorner {
+    TopRight,
+    TopLeft,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Default for AnchorCorner {
+    fn default() -> Self {
+        Self::TopRight
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlayPlacement {
+    pub monitor_id: Option<String>,
+    pub anchor: AnchorCorner,
+    pub offset_x: f64,
+    pub offset_y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub visible: bool,
+    pub position_locked: bool,
+}
+
+impl Default for OverlayPlacement {
+    fn default() -> Self {
+        Self {
+            monitor_id: None,
+            anchor: AnchorCorner::TopRight,
+            offset_x: 16.0,
+            offset_y: 48.0,
+            width: 382.0,
+            height: 224.0,
+            visible: true,
+            position_locked: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    pub theme: FrameTheme,
+    pub color_scheme: ColorScheme,
+    pub opacity: f32,
+    pub vocab_mode: VocabDisplayMode,
+    pub rotation_interval_sec: u32,
+    pub interactive_timeout_sec: u32,
+    pub hotkey_interactive: String,
+    pub hotkey_quick_hide: String,
+    pub learning_mode: LearningModeConfig,
+    pub vocab_overlay: OverlayPlacement,
+    pub review_overlay: OverlayPlacement,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: FrameTheme::ChibiFoxBubble,
+            color_scheme: ColorScheme::Dark,
+            opacity: 0.88,
+            vocab_mode: VocabDisplayMode::Compact,
+            rotation_interval_sec: 150,
+            interactive_timeout_sec: 12,
+            hotkey_interactive: "Alt+Shift+I".to_string(),
+            hotkey_quick_hide: "Alt+Shift+H".to_string(),
+            learning_mode: LearningModeConfig::default(),
+            vocab_overlay: OverlayPlacement {
+                monitor_id: None,
+                anchor: AnchorCorner::TopRight,
+                offset_x: 16.0,
+                offset_y: 48.0,
+                width: 382.0,
+                height: 224.0,
+                visible: true,
+                position_locked: false,
+            },
+            review_overlay: OverlayPlacement {
+                monitor_id: None,
+                anchor: AnchorCorner::BottomLeft,
+                offset_x: 18.0,
+                offset_y: 18.0,
+                width: 392.0,
+                height: 272.0,
+                visible: false,
+                position_locked: false,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordCardDto {
+    pub id: i64,
+    pub lemma: String,
+    pub pos: String,
+    pub item_type: String,
+    pub ipa_uk: String,
+    pub ipa_us: String,
+    pub meaning_vi: String,
+    pub example_en: String,
+    pub collocation: String,
+    pub stage: String,
+    pub cefr_ref: String,
+    pub topic: String,
+    pub is_favorite: bool,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LearningSummaryDto {
+    pub total_deck_size: usize,
+    pub new_words_today: usize,
+    pub effective_new_cap: usize,
+    pub due_reviews_count: usize,
+    pub reviews_completed_today: usize,
+    pub mastered_total: usize,
+    pub audio_status: AudioCapabilityStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewOptionDto {
+    pub index: usize,
+    pub label: String,
+    pub is_correct: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewPreviewDto {
+    pub word_id: i64,
+    pub prompt: String,
+    pub question_type_label: String,
+    pub options: Vec<ReviewOptionDto>,
+    pub example_en: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSyncPayload {
+    pub settings: AppSettings,
+    pub interactive_mode: bool,
+    pub temporarily_hidden: bool,
+    pub current_word: WordCardDto,
+    pub daily_progress_count: usize,
+    pub daily_progress_target: usize,
+    pub review_preview: ReviewPreviewDto,
+    pub learning_summary: LearningSummaryDto,
+    pub hotkey_warnings: Vec<String>,
+}
+
+impl VocabDisplayMode {
+    pub fn recommended_logical_size(self, theme: FrameTheme) -> (f64, f64) {
+        match theme {
+            FrameTheme::ChibiFoxBubble => match self {
+                VocabDisplayMode::Micro => (332.0, 146.0),
+                VocabDisplayMode::Compact => (382.0, 224.0),
+                VocabDisplayMode::Full => (398.0, 256.0),
+            },
+            FrameTheme::ChamferHud => match self {
+                VocabDisplayMode::Micro => (294.0, 140.0),
+                VocabDisplayMode::Compact => (360.0, 232.0),
+                VocabDisplayMode::Full => (372.0, 266.0),
+            },
+            FrameTheme::FrostedCloud => match self {
+                VocabDisplayMode::Micro => (310.0, 168.0),
+                VocabDisplayMode::Compact => (368.0, 232.0),
+                VocabDisplayMode::Full => (384.0, 260.0),
+            },
+            FrameTheme::RibbonBookmark => match self {
+                VocabDisplayMode::Micro => (296.0, 128.0),
+                VocabDisplayMode::Compact => (356.0, 212.0),
+                VocabDisplayMode::Full => (368.0, 248.0),
+            },
+            FrameTheme::ChibiOwl | FrameTheme::CozyChibiCat => match self {
+                VocabDisplayMode::Micro => (256.0, 148.0),
+                VocabDisplayMode::Compact => (312.0, 228.0),
+                VocabDisplayMode::Full => (328.0, 274.0),
+            },
+            FrameTheme::ObsidianGlass | FrameTheme::DynamicCapsule => match self {
+                VocabDisplayMode::Micro => (256.0, 120.0),
+                VocabDisplayMode::Compact => (312.0, 200.0),
+                VocabDisplayMode::Full => (328.0, 246.0),
+            },
+        }
+    }
+}
+
+impl FrameTheme {
+    pub fn recommended_review_size(self) -> (f64, f64) {
+        match self {
+            FrameTheme::ObsidianGlass => (344.0, 246.0),
+            FrameTheme::ChibiOwl => (356.0, 282.0),
+            FrameTheme::DynamicCapsule => (396.0, 178.0),
+            FrameTheme::CozyChibiCat => (388.0, 252.0),
+            FrameTheme::ChibiFoxBubble => (392.0, 272.0),
+            FrameTheme::ChamferHud => (376.0, 278.0),
+            FrameTheme::FrostedCloud => (372.0, 256.0),
+            FrameTheme::RibbonBookmark => (362.0, 266.0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlay::geometry::{
+        MAX_LOGICAL_HEIGHT, MAX_LOGICAL_WIDTH, MIN_LOGICAL_HEIGHT, MIN_LOGICAL_WIDTH,
+    };
+
+    #[test]
+    fn test_all_eight_frame_themes_roundtrip_and_fit_clamping_bounds() {
+        let themes = [
+            FrameTheme::ObsidianGlass,
+            FrameTheme::ChibiOwl,
+            FrameTheme::DynamicCapsule,
+            FrameTheme::CozyChibiCat,
+            FrameTheme::ChibiFoxBubble,
+            FrameTheme::ChamferHud,
+            FrameTheme::FrostedCloud,
+            FrameTheme::RibbonBookmark,
+        ];
+
+        for theme in themes {
+            let json = serde_json::to_string(&theme).expect("serialize theme");
+            let parsed: FrameTheme = serde_json::from_str(&json).expect("deserialize theme");
+            assert_eq!(parsed, theme);
+
+            for mode in [
+                VocabDisplayMode::Micro,
+                VocabDisplayMode::Compact,
+                VocabDisplayMode::Full,
+            ] {
+                let (vw, vh) = mode.recommended_logical_size(theme);
+                assert!(vw >= MIN_LOGICAL_WIDTH && vw <= MAX_LOGICAL_WIDTH);
+                assert!(vh >= MIN_LOGICAL_HEIGHT && vh <= MAX_LOGICAL_HEIGHT);
+            }
+
+            let (rw, rh) = theme.recommended_review_size();
+            assert!(rw >= MIN_LOGICAL_WIDTH && rw <= MAX_LOGICAL_WIDTH);
+            assert!(rh >= MIN_LOGICAL_HEIGHT && rh <= MAX_LOGICAL_HEIGHT);
+        }
+    }
+}

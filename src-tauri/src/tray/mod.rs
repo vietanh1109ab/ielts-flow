@@ -1,0 +1,503 @@
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::commands::{
+    now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
+    sync_windows_and_broadcast, trigger_temporary_hide, trigger_toggle_interactive,
+    trigger_toggle_quick_hide, ManagedAppState,
+};
+use crate::db::pack_repo::sync_builtin_stage_packs;
+use crate::hotkeys::HotkeyRegistrationReport;
+use crate::learning::modes::{ContentFocusMode, StudyIntensity};
+use crate::overlay::config::{AppSettings, FrameTheme, VocabDisplayMode};
+
+pub fn setup_system_tray(
+    app: &AppHandle,
+    hotkey_report: &HotkeyRegistrationReport,
+) -> tauri::Result<()> {
+    let interactive_label = if hotkey_report.interactive_ok {
+        "Interactive Mode (Alt+Shift+I)"
+    } else {
+        "Interactive Mode (Phím tắt bận — dùng Tray)"
+    };
+    let hide_label = if hotkey_report.quick_hide_ok {
+        "Tạm ẩn / Hiện ngay (Alt+Shift+H)"
+    } else {
+        "Tạm ẩn / Hiện ngay (Phím tắt bận — dùng Tray)"
+    };
+
+    let toggle_vocab =
+        MenuItem::with_id(app, "toggle_vocab", "Bật/Tắt Vocabulary Overlay", true, None::<&str>)?;
+    let preview_review = MenuItem::with_id(
+        app,
+        "toggle_review",
+        "Xem thử / Bật Review Overlay",
+        true,
+        None::<&str>,
+    )?;
+    let toggle_interactive =
+        MenuItem::with_id(app, "toggle_interactive", interactive_label, true, None::<&str>)?;
+
+    let hide_toggle = MenuItem::with_id(app, "hide_toggle", hide_label, true, None::<&str>)?;
+    let hide_15m = MenuItem::with_id(app, "hide_15m", "Tạm ẩn 15 phút", true, None::<&str>)?;
+    let hide_30m = MenuItem::with_id(app, "hide_30m", "Tạm ẩn 30 phút", true, None::<&str>)?;
+    let hide_60m = MenuItem::with_id(app, "hide_60m", "Tạm ẩn 1 giờ", true, None::<&str>)?;
+    let hide_submenu = Submenu::with_items(
+        app,
+        "Tạm ẩn nhanh",
+        true,
+        &[&hide_toggle, &hide_15m, &hide_30m, &hide_60m],
+    )?;
+
+    let theme_e = MenuItem::with_id(
+        app,
+        "theme_chibi_fox_bubble",
+        "★ E · Chibi Fox Speech Bubble (Phi chữ nhật)",
+        true,
+        None::<&str>,
+    )?;
+    let theme_f = MenuItem::with_id(
+        app,
+        "theme_chamfer_hud",
+        "★ F · Chamfered Sci-Fi HUD (Vát góc 45°)",
+        true,
+        None::<&str>,
+    )?;
+    let theme_g = MenuItem::with_id(
+        app,
+        "theme_frosted_cloud",
+        "★ G · Frosted Cloud & Moon (Đám mây)",
+        true,
+        None::<&str>,
+    )?;
+    let theme_h = MenuItem::with_id(
+        app,
+        "theme_ribbon_bookmark",
+        "★ H · Swallowtail Ribbon (Ruy-băng mép)",
+        true,
+        None::<&str>,
+    )?;
+    let theme_sep = PredefinedMenuItem::separator(app)?;
+    let theme_a = MenuItem::with_id(
+        app,
+        "theme_obsidian",
+        "A · Obsidian Glass (Minimal)",
+        true,
+        None::<&str>,
+    )?;
+    let theme_b =
+        MenuItem::with_id(app, "theme_chibi_owl", "B · Chibi Owl Buddy", true, None::<&str>)?;
+    let theme_c =
+        MenuItem::with_id(app, "theme_capsule", "C · Dynamic Capsule", true, None::<&str>)?;
+    let theme_d =
+        MenuItem::with_id(app, "theme_chibi_cat", "D · Cozy Chibi Cat", true, None::<&str>)?;
+    let theme_submenu = Submenu::with_items(
+        app,
+        "Phong cách Khung (8 mẫu)",
+        true,
+        &[
+            &theme_e,
+            &theme_f,
+            &theme_g,
+            &theme_h,
+            &theme_sep,
+            &theme_a,
+            &theme_b,
+            &theme_c,
+            &theme_d,
+        ],
+    )?;
+
+    let mode_micro = MenuItem::with_id(app, "mode_micro", "Micro (Từ + Nghĩa)", true, None::<&str>)?;
+    let mode_compact = MenuItem::with_id(
+        app,
+        "mode_compact",
+        "Compact (Từ + IPA + Ví dụ)",
+        true,
+        None::<&str>,
+    )?;
+    let mode_full = MenuItem::with_id(
+        app,
+        "mode_full",
+        "Full (Đầy đủ + Collocation)",
+        true,
+        None::<&str>,
+    )?;
+    let mode_submenu = Submenu::with_items(
+        app,
+        "Chế độ hiển thị Vocabulary",
+        true,
+        &[&mode_micro, &mode_compact, &mode_full],
+    )?;
+
+    // Learning Mode ("Mod") selector: Content Focus + Study Intensity + Stage Filter
+    let lm_mixed = MenuItem::with_id(
+        app,
+        "lm_content_mixed",
+        "★ Trộn Từ + Cụm từ (60/40 IELTS)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_words = MenuItem::with_id(
+        app,
+        "lm_content_words",
+        "Chỉ Từ đơn (Words Only)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_phrases = MenuItem::with_id(
+        app,
+        "lm_content_phrases",
+        "Chuyên Cụm từ & Collocation",
+        true,
+        None::<&str>,
+    )?;
+    let lm_sep1 = PredefinedMenuItem::separator(app)?;
+    let lm_chill = MenuItem::with_id(
+        app,
+        "lm_int_chill",
+        "Cường độ: Chill (6 mục mới/ngày)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_balanced = MenuItem::with_id(
+        app,
+        "lm_int_balanced",
+        "★ Cường độ: Balanced IELTS (12 mục/ngày)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_intensive = MenuItem::with_id(
+        app,
+        "lm_int_intensive",
+        "Cường độ: Intensive Sprint (25 mục/ngày)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_review = MenuItem::with_id(
+        app,
+        "lm_int_review",
+        "Cường độ: Chỉ ôn tập (Review Only)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_passive = MenuItem::with_id(
+        app,
+        "lm_int_passive",
+        "Cường độ: Chỉ hiển thị thụ động",
+        true,
+        None::<&str>,
+    )?;
+    let lm_sep2 = PredefinedMenuItem::separator(app)?;
+    let lm_stage_all = MenuItem::with_id(
+        app,
+        "lm_stage_all",
+        "★ Full lộ trình (Stage 1→4 · 3,800+ mục)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_stage_1 = MenuItem::with_id(
+        app,
+        "lm_stage_foundation",
+        "Chỉ Stage 1 · Foundation (A1–A2)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_stage_2 = MenuItem::with_id(
+        app,
+        "lm_stage_intermediate",
+        "Chỉ Stage 2 · Intermediate (B1–B2)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_stage_3 = MenuItem::with_id(
+        app,
+        "lm_stage_academic",
+        "Chỉ Stage 3 · Academic (B2–C1)",
+        true,
+        None::<&str>,
+    )?;
+    let lm_stage_4 = MenuItem::with_id(
+        app,
+        "lm_stage_advanced",
+        "Chỉ Stage 4 · Advanced (C1–C2)",
+        true,
+        None::<&str>,
+    )?;
+    let learning_mode_submenu = Submenu::with_items(
+        app,
+        "Chế độ học (Mod & Lộ trình)",
+        true,
+        &[
+            &lm_mixed,
+            &lm_words,
+            &lm_phrases,
+            &lm_sep1,
+            &lm_chill,
+            &lm_balanced,
+            &lm_intensive,
+            &lm_review,
+            &lm_passive,
+            &lm_sep2,
+            &lm_stage_all,
+            &lm_stage_1,
+            &lm_stage_2,
+            &lm_stage_3,
+            &lm_stage_4,
+        ],
+    )?;
+
+    let lock_all =
+        MenuItem::with_id(app, "toggle_lock_all", "Khóa / Mở khóa vị trí", true, None::<&str>)?;
+    let reset_pos = MenuItem::with_id(
+        app,
+        "reset_positions",
+        "Đưa 2 khung về góc mặc định",
+        true,
+        None::<&str>,
+    )?;
+    let autostart_item = MenuItem::with_id(
+        app,
+        "toggle_autostart",
+        "Bật/Tắt Tự khởi động cùng Windows",
+        true,
+        None::<&str>,
+    )?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Thoát IELTS Flow", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &toggle_vocab,
+            &preview_review,
+            &toggle_interactive,
+            &hide_submenu,
+            &sep,
+            &theme_submenu,
+            &mode_submenu,
+            &learning_mode_submenu,
+            &lock_all,
+            &reset_pos,
+            &autostart_item,
+            &sep,
+            &quit,
+        ],
+    )?;
+
+    let tooltip = if hotkey_report.warnings.is_empty() {
+        "IELTS Flow — Ambient Vocabulary"
+    } else {
+        "IELTS Flow — Một số phím tắt bị trùng (mở Tray để thao tác)"
+    };
+
+    let mut builder = TrayIconBuilder::with_id("ielts-flow-tray")
+        .tooltip(tooltip)
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| {
+            handle_tray_action(app, event.id().as_ref());
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+
+    let _tray = builder.build(app)?;
+    Ok(())
+}
+
+fn handle_tray_action(app: &AppHandle, id: &str) {
+    let managed = app.state::<ManagedAppState>();
+    match id {
+        "toggle_vocab" => {
+            // Strict lock order: settings -> runtime
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                let mut rt = managed.runtime.lock().expect("runtime lock");
+                if rt.temporarily_hidden {
+                    rt.restore_from_hide(now_epoch_secs());
+                    s.vocab_overlay.visible = true;
+                } else {
+                    s.vocab_overlay.visible = !s.vocab_overlay.visible;
+                }
+            }
+            let _ = persist_current_settings(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "toggle_review" => {
+            {
+                let mut rt = managed.runtime.lock().expect("runtime lock");
+                let next_visible = !rt.review_visible;
+                rt.review_visible = next_visible;
+                if next_visible && rt.temporarily_hidden {
+                    rt.restore_from_hide(now_epoch_secs());
+                }
+            }
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "toggle_interactive" => {
+            let _ = trigger_toggle_interactive(app);
+        }
+        "hide_toggle" => {
+            let _ = trigger_toggle_quick_hide(app);
+        }
+        "hide_15m" => {
+            let _ = trigger_temporary_hide(app, Some(15));
+        }
+        "hide_30m" => {
+            let _ = trigger_temporary_hide(app, Some(30));
+        }
+        "hide_60m" => {
+            let _ = trigger_temporary_hide(app, Some(60));
+        }
+        "theme_obsidian"
+        | "theme_chibi_owl"
+        | "theme_capsule"
+        | "theme_chibi_cat"
+        | "theme_chibi_fox_bubble"
+        | "theme_chamfer_hud"
+        | "theme_frosted_cloud"
+        | "theme_ribbon_bookmark" => {
+            let theme = match id {
+                "theme_obsidian" => FrameTheme::ObsidianGlass,
+                "theme_chibi_owl" => FrameTheme::ChibiOwl,
+                "theme_capsule" => FrameTheme::DynamicCapsule,
+                "theme_chibi_cat" => FrameTheme::CozyChibiCat,
+                "theme_chibi_fox_bubble" => FrameTheme::ChibiFoxBubble,
+                "theme_chamfer_hud" => FrameTheme::ChamferHud,
+                "theme_frosted_cloud" => FrameTheme::FrostedCloud,
+                _ => FrameTheme::RibbonBookmark,
+            };
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                s.theme = theme;
+                let (vw, vh) = s.vocab_mode.recommended_logical_size(theme);
+                s.vocab_overlay.width = vw;
+                s.vocab_overlay.height = vh;
+                let (rw, rh) = theme.recommended_review_size();
+                s.review_overlay.width = rw;
+                s.review_overlay.height = rh;
+            }
+            let _ = persist_current_settings(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "mode_micro" | "mode_compact" | "mode_full" => {
+            let mode = match id {
+                "mode_micro" => VocabDisplayMode::Micro,
+                "mode_compact" => VocabDisplayMode::Compact,
+                _ => VocabDisplayMode::Full,
+            };
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                s.vocab_mode = mode;
+                let (vw, vh) = mode.recommended_logical_size(s.theme);
+                s.vocab_overlay.width = vw;
+                s.vocab_overlay.height = vh;
+            }
+            let _ = persist_current_settings(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "lm_content_mixed" | "lm_content_words" | "lm_content_phrases" => {
+            let focus = match id {
+                "lm_content_words" => ContentFocusMode::WordsOnly,
+                "lm_content_phrases" => ContentFocusMode::PhrasesAndChunks,
+                _ => ContentFocusMode::MixedIelts,
+            };
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                s.learning_mode.content_focus = focus;
+            }
+            let _ = persist_current_settings(&managed);
+            refresh_word_for_active_mode(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "lm_int_chill" | "lm_int_balanced" | "lm_int_intensive" | "lm_int_review"
+        | "lm_int_passive" => {
+            let intensity = match id {
+                "lm_int_chill" => StudyIntensity::AmbientChill,
+                "lm_int_intensive" => StudyIntensity::IntensiveSprint,
+                "lm_int_review" => StudyIntensity::ReviewOnly,
+                "lm_int_passive" => StudyIntensity::PassiveOnly,
+                _ => StudyIntensity::BalancedIelts,
+            };
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                s.learning_mode.intensity = intensity;
+                s.learning_mode.daily_new_override = None;
+            }
+            let _ = persist_current_settings(&managed);
+            refresh_word_for_active_mode(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "lm_stage_all"
+        | "lm_stage_foundation"
+        | "lm_stage_intermediate"
+        | "lm_stage_academic"
+        | "lm_stage_advanced" => {
+            let stages = match id {
+                "lm_stage_foundation" => vec!["foundation".to_string()],
+                "lm_stage_intermediate" => vec!["intermediate".to_string()],
+                "lm_stage_academic" => vec!["academic".to_string()],
+                "lm_stage_advanced" => vec!["advanced".to_string()],
+                _ => vec![
+                    "foundation".to_string(),
+                    "intermediate".to_string(),
+                    "academic".to_string(),
+                    "advanced".to_string(),
+                ],
+            };
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                s.learning_mode.active_stages = stages.clone();
+            }
+            {
+                let db = managed.db.lock().expect("db lock");
+                let _ = sync_builtin_stage_packs(db.conn(), &stages);
+            }
+            let _ = persist_current_settings(&managed);
+            refresh_word_for_active_mode(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "toggle_lock_all" => {
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                let next_locked = !s.vocab_overlay.position_locked;
+                s.vocab_overlay.position_locked = next_locked;
+                s.review_overlay.position_locked = next_locked;
+            }
+            let _ = persist_current_settings(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "reset_positions" => {
+            {
+                let defaults = AppSettings::default();
+                let mut s = managed.settings.lock().expect("settings lock");
+                s.vocab_overlay.monitor_id = None;
+                s.vocab_overlay.anchor = defaults.vocab_overlay.anchor;
+                s.vocab_overlay.offset_x = defaults.vocab_overlay.offset_x;
+                s.vocab_overlay.offset_y = defaults.vocab_overlay.offset_y;
+                s.review_overlay.monitor_id = None;
+                s.review_overlay.anchor = defaults.review_overlay.anchor;
+                s.review_overlay.offset_x = defaults.review_overlay.offset_x;
+                s.review_overlay.offset_y = defaults.review_overlay.offset_y;
+            }
+            let _ = persist_current_settings(&managed);
+            let _ = sync_windows_and_broadcast(app);
+        }
+        "toggle_autostart" => {
+            let mgr = app.autolaunch();
+            if mgr.is_enabled().unwrap_or(false) {
+                let _ = mgr.disable();
+            } else {
+                let _ = mgr.enable();
+            }
+        }
+        "quit" => {
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
