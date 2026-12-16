@@ -1,4 +1,4 @@
-use crate::overlay::config::{AnchorCorner, OverlayPlacement};
+use crate::overlay::config::{AnchorCorner, DisplayLayout, OverlayPlacement, ScreenRegion};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorWorkArea {
@@ -24,6 +24,25 @@ pub const MAX_LOGICAL_WIDTH: f64 = 720.0;
 pub const MIN_LOGICAL_HEIGHT: f64 = 100.0;
 pub const MAX_LOGICAL_HEIGHT: f64 = 520.0;
 pub const EDGE_MARGIN_LOGICAL: f64 = 8.0;
+pub const COMPANION_MARGIN_LOGICAL: f64 = 16.0;
+
+/// Restricts a monitor's work area strictly to the requested visible region (`Full`, `LeftHalf`, `RightHalf`)
+/// so an overlay placed on the unobstructed left 50% of a laptop screen NEVER bleeds into the covered right half.
+pub fn effective_region_work_area(mon: &MonitorWorkArea, region: ScreenRegion) -> MonitorWorkArea {
+    let mut out = mon.clone();
+    let total_w = (mon.right - mon.left).max(2);
+    let half_w = total_w / 2;
+    match region {
+        ScreenRegion::Full => {}
+        ScreenRegion::LeftHalf => {
+            out.right = mon.left + half_w;
+        }
+        ScreenRegion::RightHalf => {
+            out.left = mon.left + half_w;
+        }
+    }
+    out
+}
 
 fn sanitize_finite(val: f64, fallback: f64) -> f64 {
     if val.is_finite() {
@@ -66,6 +85,20 @@ pub fn apply_bottom_right_resize(placement: &mut OverlayPlacement, dx: f64, dy: 
     }
 }
 
+/// Returns true when the user explicitly pinned the overlay to a specific monitor ID
+/// that is currently unplugged / absent from the active Windows monitor list.
+pub fn is_target_monitor_disconnected(
+    placement: &OverlayPlacement,
+    monitors: &[MonitorWorkArea],
+) -> bool {
+    match placement.monitor_id {
+        Some(ref target_id) if !target_id.is_empty() => {
+            !monitors.iter().any(|m| &m.id == target_id)
+        }
+        _ => false,
+    }
+}
+
 fn select_target_monitor(
     placement: &OverlayPlacement,
     monitors: &[MonitorWorkArea],
@@ -95,7 +128,8 @@ pub fn compute_clamped_rect(
     placement: &OverlayPlacement,
     monitors: &[MonitorWorkArea],
 ) -> PhysicalRect {
-    let mon = select_target_monitor(placement, monitors);
+    let raw_mon = select_target_monitor(placement, monitors);
+    let mon = effective_region_work_area(&raw_mon, placement.region);
     let scale = sanitize_finite(mon.scale_factor, 1.0).max(1.0);
     let (lw, lh) = clamp_logical_size(placement.width, placement.height);
 
@@ -136,6 +170,58 @@ pub fn compute_clamped_rect(
     } else {
         mon.top
     };
+
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// Computes the exact target physical rectangle taking `DisplayLayout` into account:
+/// - `Widget`: standard resizable floating card clamped strictly inside `placement.region`.
+/// - `CompanionPanel`: fills the chosen visible monitor region (e.g. Left 50% of the left laptop screen!)
+///   with clean breathing margins so zero pixels spill into the occluded half of the display.
+/// - Safe Unplug Fallback: if the user's pinned secondary monitor is disconnected, automatically
+///   falls back to a compact `Widget` on `Full` primary monitor so it NEVER hijacks 50% of their main workspace!
+pub fn compute_layout_rect(
+    placement: &OverlayPlacement,
+    layout: DisplayLayout,
+    monitors: &[MonitorWorkArea],
+) -> PhysicalRect {
+    if is_target_monitor_disconnected(placement, monitors) {
+        let mut fallback = placement.clone();
+        fallback.region = ScreenRegion::Full;
+        return compute_clamped_rect(&fallback, monitors);
+    }
+
+    if layout == DisplayLayout::Widget {
+        return compute_clamped_rect(placement, monitors);
+    }
+
+    let raw_mon = select_target_monitor(placement, monitors);
+    let mon = effective_region_work_area(&raw_mon, placement.region);
+    let scale = sanitize_finite(mon.scale_factor, 1.0).max(1.0);
+    let margin = (COMPANION_MARGIN_LOGICAL * scale).round() as i32;
+
+    let avail_w = (mon.right - mon.left - margin * 2).max(260);
+    let avail_h = (mon.bottom - mon.top - margin * 2).max(320);
+
+    // Cap companion width gently if placed on Full monitor so it stays sleek (~560 logical px max on Full),
+    // while filling the full unobstructed half cleanly on LeftHalf / RightHalf!
+    let max_phys_w = match placement.region {
+        ScreenRegion::Full => (620.0 * scale).round() as i32,
+        ScreenRegion::LeftHalf | ScreenRegion::RightHalf => avail_w,
+    };
+    let width = avail_w.min(max_phys_w) as u32;
+    let height = avail_h as u32;
+
+    let x = match placement.region {
+        ScreenRegion::RightHalf => mon.right - margin - width as i32,
+        ScreenRegion::LeftHalf | ScreenRegion::Full => mon.left + margin,
+    };
+    let y = mon.top + margin;
 
     PhysicalRect {
         x,
@@ -190,6 +276,7 @@ mod tests {
     fn test_top_right_anchor_at_100_125_150_dpi() {
         let placement = OverlayPlacement {
             monitor_id: Some("DISPLAY1".to_string()),
+            region: ScreenRegion::Full,
             anchor: AnchorCorner::TopRight,
             offset_x: 16.0,
             offset_y: 12.0,
@@ -215,6 +302,7 @@ mod tests {
     fn test_disconnected_monitor_falls_back_to_primary_and_clamps_in_bounds() {
         let placement = OverlayPlacement {
             monitor_id: Some("UNPLUGGED_HDMI_2".to_string()),
+            region: ScreenRegion::Full,
             anchor: AnchorCorner::TopRight,
             offset_x: 5000.0,
             offset_y: 5000.0,
@@ -237,6 +325,7 @@ mod tests {
         let mon = primary_monitor(1.25);
         let placement = OverlayPlacement {
             monitor_id: Some("DISPLAY1".to_string()),
+            region: ScreenRegion::Full,
             anchor: AnchorCorner::BottomLeft,
             offset_x: 24.0,
             offset_y: 20.0,
@@ -257,6 +346,7 @@ mod tests {
         let mon = primary_monitor(1.0);
         let mut top_right = OverlayPlacement {
             monitor_id: Some("DISPLAY1".to_string()),
+            region: ScreenRegion::Full,
             anchor: AnchorCorner::TopRight,
             offset_x: 50.0,
             offset_y: 48.0,
@@ -275,6 +365,7 @@ mod tests {
 
         let mut bottom_left = OverlayPlacement {
             monitor_id: Some("DISPLAY1".to_string()),
+            region: ScreenRegion::Full,
             anchor: AnchorCorner::BottomLeft,
             offset_x: 18.0,
             offset_y: 40.0,
@@ -295,6 +386,7 @@ mod tests {
         let mon = primary_monitor(1.25);
         let bad = OverlayPlacement {
             monitor_id: Some("DISPLAY1".to_string()),
+            region: ScreenRegion::Full,
             anchor: AnchorCorner::TopRight,
             offset_x: f64::NAN,
             offset_y: f64::INFINITY,
@@ -308,5 +400,59 @@ mod tests {
         assert!(rect.height >= MIN_LOGICAL_HEIGHT as u32);
         assert!(rect.x >= mon.left && rect.x + rect.width as i32 <= mon.right);
         assert!(rect.y >= mon.top && rect.y + rect.height as i32 <= mon.bottom);
+    }
+
+    #[test]
+    fn test_left_half_secondary_monitor_strictly_never_crosses_midpoint() {
+        let left_laptop = MonitorWorkArea {
+            id: "\\\\.\\DISPLAY1".to_string(),
+            is_primary: false,
+            left: -1920,
+            top: 81,
+            right: 0,
+            bottom: 1101,
+            scale_factor: 1.25,
+        };
+        let primary = primary_monitor(1.0);
+        let placement = OverlayPlacement {
+            monitor_id: Some("\\\\.\\DISPLAY1".to_string()),
+            region: ScreenRegion::LeftHalf,
+            anchor: AnchorCorner::TopLeft,
+            offset_x: 20.0,
+            offset_y: 20.0,
+            width: 420.0,
+            height: 260.0,
+            visible: true,
+            position_locked: false,
+        };
+        let comp = compute_layout_rect(&placement, DisplayLayout::CompanionPanel, &[left_laptop.clone(), primary.clone()]);
+        assert!(comp.x >= -1920);
+        assert!(comp.x + comp.width as i32 <= -960, "Companion leaked into occluded right half: {comp:?}");
+        assert!(comp.width >= 880 && comp.height >= 940);
+
+        let wid = compute_layout_rect(&placement, DisplayLayout::Widget, &[left_laptop, primary]);
+        assert!(wid.x >= -1920);
+        assert!(wid.x + wid.width as i32 <= -960, "Widget leaked into occluded right half: {wid:?}");
+    }
+
+    #[test]
+    fn test_disconnected_secondary_companion_falls_back_to_compact_widget_on_primary() {
+        let primary_only = vec![primary_monitor(1.0)];
+        let placement = OverlayPlacement {
+            monitor_id: Some("\\\\.\\DISPLAY_UNPLUGGED".to_string()),
+            region: ScreenRegion::LeftHalf,
+            anchor: AnchorCorner::TopLeft,
+            offset_x: 18.0,
+            offset_y: 18.0,
+            width: 420.0,
+            height: 236.0,
+            visible: true,
+            position_locked: true,
+        };
+        assert!(is_target_monitor_disconnected(&placement, &primary_only));
+        let rect = compute_layout_rect(&placement, DisplayLayout::CompanionPanel, &primary_only);
+        assert_eq!(rect.width, 420);
+        assert_eq!(rect.height, 236);
+        assert!(rect.x >= 0 && rect.x + rect.width as i32 <= 1920);
     }
 }

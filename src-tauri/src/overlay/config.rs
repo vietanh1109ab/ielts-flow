@@ -8,6 +8,20 @@ use crate::learning::question_engine::ReviewQuestionDto;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameTheme {
+    // 12 High-Craft Studio Artwork & Chibi Themes (v1.2.0)
+    SpiritFoxStudio,
+    ShibaCafe,
+    StarlightCat,
+    ScholarOwlStudio,
+    SakuraNight,
+    LofiStudy,
+    AuroraNordic,
+    CyberDeck,
+    MatchaZen,
+    OxfordAcademia,
+    TwilightCloud,
+    OceanAbyss,
+    // 8 Classic Minimal & Vector Themes (backwards-compatible)
     ObsidianGlass,
     ChibiOwl,
     DynamicCapsule,
@@ -20,7 +34,34 @@ pub enum FrameTheme {
 
 impl Default for FrameTheme {
     fn default() -> Self {
-        Self::ChibiFoxBubble
+        Self::SpiritFoxStudio
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenRegion {
+    Full,
+    LeftHalf,
+    RightHalf,
+}
+
+impl Default for ScreenRegion {
+    fn default() -> Self {
+        Self::Full
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayLayout {
+    Widget,
+    CompanionPanel,
+}
+
+impl Default for DisplayLayout {
+    fn default() -> Self {
+        Self::Widget
     }
 }
 
@@ -70,6 +111,7 @@ impl Default for AnchorCorner {
 #[serde(rename_all = "camelCase", default)]
 pub struct OverlayPlacement {
     pub monitor_id: Option<String>,
+    pub region: ScreenRegion,
     pub anchor: AnchorCorner,
     pub offset_x: f64,
     pub offset_y: f64,
@@ -83,10 +125,11 @@ impl Default for OverlayPlacement {
     fn default() -> Self {
         Self {
             monitor_id: None,
+            region: ScreenRegion::Full,
             anchor: AnchorCorner::TopLeft,
             offset_x: 18.0,
             offset_y: 18.0,
-            width: 396.0,
+            width: 416.0,
             height: 224.0,
             visible: true,
             position_locked: false,
@@ -135,6 +178,9 @@ pub struct AppSettings {
     pub unified_single_overlay_v2: bool,
     pub borderless_frosted_v3: bool,
     pub crisp_frosted_v4: bool,
+    pub display_layout: DisplayLayout,
+    pub always_interactive: bool,
+    pub onboarding_completed_v2: bool,
     pub learning_mode: LearningModeConfig,
     pub vocab_overlay: OverlayPlacement,
     pub review_overlay: OverlayPlacement,
@@ -143,9 +189,9 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: FrameTheme::ChibiFoxBubble,
+            theme: FrameTheme::SpiritFoxStudio,
             color_scheme: ColorScheme::Dark,
-            opacity: 0.93,
+            opacity: 0.94,
             border_opacity: 0.0,
             vocab_mode: VocabDisplayMode::Compact,
             rotation_interval_sec: 150,
@@ -166,19 +212,24 @@ impl Default for AppSettings {
             unified_single_overlay_v2: true,
             borderless_frosted_v3: true,
             crisp_frosted_v4: true,
+            display_layout: DisplayLayout::Widget,
+            always_interactive: false,
+            onboarding_completed_v2: false,
             learning_mode: LearningModeConfig::default(),
             vocab_overlay: OverlayPlacement {
                 monitor_id: None,
+                region: ScreenRegion::Full,
                 anchor: AnchorCorner::TopLeft,
                 offset_x: 18.0,
                 offset_y: 18.0,
                 width: 416.0,
-                height: 220.0,
+                height: 230.0,
                 visible: true,
                 position_locked: false,
             },
             review_overlay: OverlayPlacement {
                 monitor_id: None,
+                region: ScreenRegion::Full,
                 anchor: AnchorCorner::TopLeft,
                 offset_x: 18.0,
                 offset_y: 18.0,
@@ -252,6 +303,22 @@ pub struct UiSyncPayload {
 impl VocabDisplayMode {
     pub fn recommended_logical_size(self, theme: FrameTheme) -> (f64, f64) {
         match theme {
+            FrameTheme::SpiritFoxStudio
+            | FrameTheme::ShibaCafe
+            | FrameTheme::StarlightCat
+            | FrameTheme::ScholarOwlStudio
+            | FrameTheme::SakuraNight
+            | FrameTheme::LofiStudy
+            | FrameTheme::AuroraNordic
+            | FrameTheme::CyberDeck
+            | FrameTheme::MatchaZen
+            | FrameTheme::OxfordAcademia
+            | FrameTheme::TwilightCloud
+            | FrameTheme::OceanAbyss => match self {
+                VocabDisplayMode::Micro => (320.0, 156.0),
+                VocabDisplayMode::Compact => (410.0, 248.0),
+                VocabDisplayMode::Full => (430.0, 296.0),
+            },
             FrameTheme::ChibiFoxBubble => match self {
                 VocabDisplayMode::Micro => (348.0, 148.0),
                 VocabDisplayMode::Compact => (416.0, 220.0),
@@ -289,6 +356,18 @@ impl VocabDisplayMode {
 impl FrameTheme {
     pub fn recommended_review_size(self) -> (f64, f64) {
         match self {
+            FrameTheme::SpiritFoxStudio
+            | FrameTheme::ShibaCafe
+            | FrameTheme::StarlightCat
+            | FrameTheme::ScholarOwlStudio
+            | FrameTheme::SakuraNight
+            | FrameTheme::LofiStudy
+            | FrameTheme::AuroraNordic
+            | FrameTheme::CyberDeck
+            | FrameTheme::MatchaZen
+            | FrameTheme::OxfordAcademia
+            | FrameTheme::TwilightCloud
+            | FrameTheme::OceanAbyss => (424.0, 316.0),
             FrameTheme::ObsidianGlass => (360.0, 268.0),
             FrameTheme::ChibiOwl => (370.0, 298.0),
             FrameTheme::DynamicCapsule => (416.0, 236.0),
@@ -311,6 +390,18 @@ mod tests {
     #[test]
     fn test_all_eight_frame_themes_roundtrip_and_fit_clamping_bounds() {
         let themes = [
+            FrameTheme::SpiritFoxStudio,
+            FrameTheme::ShibaCafe,
+            FrameTheme::StarlightCat,
+            FrameTheme::ScholarOwlStudio,
+            FrameTheme::SakuraNight,
+            FrameTheme::LofiStudy,
+            FrameTheme::AuroraNordic,
+            FrameTheme::CyberDeck,
+            FrameTheme::MatchaZen,
+            FrameTheme::OxfordAcademia,
+            FrameTheme::TwilightCloud,
+            FrameTheme::OceanAbyss,
             FrameTheme::ObsidianGlass,
             FrameTheme::ChibiOwl,
             FrameTheme::DynamicCapsule,

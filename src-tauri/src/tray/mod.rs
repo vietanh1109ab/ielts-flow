@@ -99,6 +99,13 @@ pub fn setup_system_tray(
         true,
         None::<&str>,
     )?;
+    let open_setup = MenuItem::with_id(
+        app,
+        "open_setup_wizard",
+        "✨ Thiết lập ban đầu (Chọn màn hình & Khung)",
+        true,
+        None::<&str>,
+    )?;
     let open_quick_dict = MenuItem::with_id(
         app,
         "open_quick_dict",
@@ -178,10 +185,23 @@ pub fn setup_system_tray(
         ],
     )?;
 
+    let theme_s1 = CheckMenuItem::with_id(app, "theme_spirit_fox_studio", "🦊 Cáo Tuyết Studio (Chibi 9 đuôi)", true, settings.theme == FrameTheme::SpiritFoxStudio, None::<&str>)?;
+    let theme_s2 = CheckMenuItem::with_id(app, "theme_shiba_cafe", "🐕 Shiba Cafe Học Giả", true, settings.theme == FrameTheme::ShibaCafe, None::<&str>)?;
+    let theme_s3 = CheckMenuItem::with_id(app, "theme_starlight_cat", "🐱 Mèo Sao Đêm", true, settings.theme == FrameTheme::StarlightCat, None::<&str>)?;
+    let theme_s4 = CheckMenuItem::with_id(app, "theme_scholar_owl_studio", "🦉 Cú Học Giả Midnight", true, settings.theme == FrameTheme::ScholarOwlStudio, None::<&str>)?;
+    let theme_s5 = CheckMenuItem::with_id(app, "theme_sakura_night", "🌸 Kyoto Hoa Anh Đào", true, settings.theme == FrameTheme::SakuraNight, None::<&str>)?;
+    let theme_s6 = CheckMenuItem::with_id(app, "theme_lofi_study", "☕ Lo-Fi Đêm Mưa Tokyo", true, settings.theme == FrameTheme::LofiStudy, None::<&str>)?;
+    let theme_s7 = CheckMenuItem::with_id(app, "theme_aurora_nordic", "🌌 Cực Quang Bắc Cực", true, settings.theme == FrameTheme::AuroraNordic, None::<&str>)?;
+    let theme_s8 = CheckMenuItem::with_id(app, "theme_cyber_deck", "⚡ Neo-Tokyo Cyber Deck", true, settings.theme == FrameTheme::CyberDeck, None::<&str>)?;
+    let theme_s9 = CheckMenuItem::with_id(app, "theme_matcha_zen", "🎋 Zen Matcha Trúc Xanh", true, settings.theme == FrameTheme::MatchaZen, None::<&str>)?;
+    let theme_s10 = CheckMenuItem::with_id(app, "theme_oxford_academia", "📚 Thư Viện Oxford Cổ Điển", true, settings.theme == FrameTheme::OxfordAcademia, None::<&str>)?;
+    let theme_s11 = CheckMenuItem::with_id(app, "theme_twilight_cloud", "🌙 Mây Hoàng Hôn Ghibli", true, settings.theme == FrameTheme::TwilightCloud, None::<&str>)?;
+    let theme_s12 = CheckMenuItem::with_id(app, "theme_ocean_abyss", "🌊 Đại Dương Phát Quang", true, settings.theme == FrameTheme::OceanAbyss, None::<&str>)?;
+    let theme_studio_sep = PredefinedMenuItem::separator(app)?;
     let theme_e = CheckMenuItem::with_id(
         app,
         "theme_chibi_fox_bubble",
-        "E · Chibi Fox Speech Bubble (Phi chữ nhật)",
+        "E · Chibi Fox Speech Bubble (Cổ điển)",
         true,
         settings.theme == FrameTheme::ChibiFoxBubble,
         None::<&str>,
@@ -245,9 +265,22 @@ pub fn setup_system_tray(
     )?;
     let theme_submenu = Submenu::with_items(
         app,
-        "Phong cách Khung (8 mẫu)",
+        "Mẫu Khung Studio (20 mẫu)",
         true,
         &[
+            &theme_s1,
+            &theme_s2,
+            &theme_s3,
+            &theme_s4,
+            &theme_s5,
+            &theme_s6,
+            &theme_s7,
+            &theme_s8,
+            &theme_s9,
+            &theme_s10,
+            &theme_s11,
+            &theme_s12,
+            &theme_studio_sep,
             &theme_e,
             &theme_f,
             &theme_g,
@@ -421,6 +454,7 @@ pub fn setup_system_tray(
         app,
         &[
             &open_cc,
+            &open_setup,
             &open_quick_dict,
             &open_placement,
             &cc_sep,
@@ -447,6 +481,18 @@ pub fn setup_system_tray(
         lock_all,
         autostart: autostart_item,
         themes: vec![
+            (FrameTheme::SpiritFoxStudio, theme_s1),
+            (FrameTheme::ShibaCafe, theme_s2),
+            (FrameTheme::StarlightCat, theme_s3),
+            (FrameTheme::ScholarOwlStudio, theme_s4),
+            (FrameTheme::SakuraNight, theme_s5),
+            (FrameTheme::LofiStudy, theme_s6),
+            (FrameTheme::AuroraNordic, theme_s7),
+            (FrameTheme::CyberDeck, theme_s8),
+            (FrameTheme::MatchaZen, theme_s9),
+            (FrameTheme::OxfordAcademia, theme_s10),
+            (FrameTheme::TwilightCloud, theme_s11),
+            (FrameTheme::OceanAbyss, theme_s12),
             (FrameTheme::ChibiFoxBubble, theme_e),
             (FrameTheme::ChamferHud, theme_f),
             (FrameTheme::FrostedCloud, theme_g),
@@ -502,6 +548,9 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
     match id {
         "open_control_center" => {
             open_control_center_window(app, None);
+        }
+        "open_setup_wizard" => {
+            open_control_center_window(app, Some("setup".to_string()));
         }
         "open_quick_dict" => {
             open_quick_dict_window(app, None);
@@ -594,7 +643,19 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
             let _ = persist_current_settings(&managed);
             let _ = sync_windows_and_broadcast(app);
         }
-        "theme_obsidian"
+        "theme_spirit_fox_studio"
+        | "theme_shiba_cafe"
+        | "theme_starlight_cat"
+        | "theme_scholar_owl_studio"
+        | "theme_sakura_night"
+        | "theme_lofi_study"
+        | "theme_aurora_nordic"
+        | "theme_cyber_deck"
+        | "theme_matcha_zen"
+        | "theme_oxford_academia"
+        | "theme_twilight_cloud"
+        | "theme_ocean_abyss"
+        | "theme_obsidian"
         | "theme_chibi_owl"
         | "theme_capsule"
         | "theme_chibi_cat"
@@ -603,6 +664,18 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
         | "theme_frosted_cloud"
         | "theme_ribbon_bookmark" => {
             let theme = match id {
+                "theme_spirit_fox_studio" => FrameTheme::SpiritFoxStudio,
+                "theme_shiba_cafe" => FrameTheme::ShibaCafe,
+                "theme_starlight_cat" => FrameTheme::StarlightCat,
+                "theme_scholar_owl_studio" => FrameTheme::ScholarOwlStudio,
+                "theme_sakura_night" => FrameTheme::SakuraNight,
+                "theme_lofi_study" => FrameTheme::LofiStudy,
+                "theme_aurora_nordic" => FrameTheme::AuroraNordic,
+                "theme_cyber_deck" => FrameTheme::CyberDeck,
+                "theme_matcha_zen" => FrameTheme::MatchaZen,
+                "theme_oxford_academia" => FrameTheme::OxfordAcademia,
+                "theme_twilight_cloud" => FrameTheme::TwilightCloud,
+                "theme_ocean_abyss" => FrameTheme::OceanAbyss,
                 "theme_obsidian" => FrameTheme::ObsidianGlass,
                 "theme_chibi_owl" => FrameTheme::ChibiOwl,
                 "theme_capsule" => FrameTheme::DynamicCapsule,

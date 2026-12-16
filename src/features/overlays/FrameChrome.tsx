@@ -9,7 +9,7 @@ import {
   Unlock,
   Zap,
 } from 'lucide-react';
-import type { ColorScheme, FrameTheme } from '../../lib/types';
+import type { ColorScheme, DisplayLayout, FrameTheme } from '../../lib/types';
 import {
   resizeOverlayBy,
   saveCurrentOverlayRect,
@@ -19,11 +19,14 @@ import {
   triggerReviewNow,
 } from '../../lib/ipc';
 import { ChibiMascot } from './ChibiMascot';
+import { isStudioArtworkTheme, THEME_MAP } from './themeRegistry';
 
 interface FrameChromeProps {
   label: 'vocab-overlay' | 'review-overlay';
   theme: FrameTheme;
   colorScheme: ColorScheme;
+  displayLayout?: DisplayLayout;
+  alwaysInteractive?: boolean;
   opacity: number;
   borderOpacity?: number;
   interactive: boolean;
@@ -42,6 +45,8 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
   label,
   theme,
   colorScheme,
+  displayLayout = 'widget',
+  alwaysInteractive = false,
   opacity,
   borderOpacity = 0,
   interactive,
@@ -55,11 +60,16 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
   previewOnly = false,
   children,
 }) => {
-  const isLight = colorScheme === 'light';
+  const isCompanion = displayLayout === 'companion_panel';
+  const themeMeta = THEME_MAP[theme] ?? THEME_MAP.spirit_fox_studio;
+  const isStudioArt = isStudioArtworkTheme(theme);
+  const isLight = colorScheme === 'light' && !isStudioArt;
   const rawOpacity = Math.max(0.35, Math.min(1, Number.isFinite(opacity) ? opacity : 0.93));
   // Enforce a high-legibility matte frosted floor on Light mode (since SVG windows lack DWM blur)
   const safeOpacity = isLight ? Math.max(rawOpacity, 0.95) : rawOpacity;
   const safeBorder = Math.max(0, Math.min(1, Number.isFinite(borderOpacity) ? borderOpacity : 0));
+  // Edit chrome (drag pill + resize grip) is shown ONLY in Alt+1 edit mode (not permanent companion mode)
+  const showEditChrome = interactive && !previewOnly && !isCompanion;
 
   const fillRgb = isLight ? '250, 252, 255' : '15, 19, 31';
   const fillTopHex = isLight ? '#fcfdff' : '#171c2e';
@@ -105,7 +115,7 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
   }, [interactive, positionLocked, label, previewOnly]);
 
   const handleDragMouseDown = async (e: React.MouseEvent) => {
-    if (previewOnly || !interactive || positionLocked || e.button !== 0) return;
+    if (previewOnly || isCompanion || !interactive || positionLocked || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, textarea, select, [data-no-drag="true"]')) {
       return;
@@ -190,9 +200,9 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
     await triggerReviewNow();
   };
 
-  // Compact edit toolbar ONLY shown during Alt+1 Edit Mode
+  // Compact edit toolbar ONLY shown during Alt+1 Edit Mode (Widget mode)
   const renderEditToolbar = (posClass = 'top-1.5 right-2.5') =>
-    interactive && !previewOnly ? (
+    showEditChrome ? (
       <div
         className={`absolute ${posClass} z-30 flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0b1020]/95 border border-indigo-400/50 shadow-lg text-[10px] text-indigo-100 whitespace-nowrap`}
       >
@@ -264,7 +274,7 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
     ) : null;
 
   const renderResizeHandle = (posClass = 'right-0 bottom-0 rounded-br-[22px] rounded-tl-xl') =>
-    interactive && !positionLocked && !previewOnly ? (
+    showEditChrome && !positionLocked ? (
       <div
         data-no-drag="true"
         onPointerDown={handleResizePointerDown}
@@ -291,9 +301,223 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
   } as React.CSSProperties;
 
   const dragClass =
-    interactive && !positionLocked && !previewOnly
+    showEditChrome && !positionLocked
       ? 'cursor-grab active:cursor-grabbing'
       : '';
+
+  // Suppress unused variable warning for alwaysInteractive (available for future badge/hover state)
+  void alwaysInteractive;
+
+  // =========================================================================
+  // HIGH-CRAFT STUDIO ARTWORK THEMES (12 Nano Banana Painted WebP Frames!)
+  // =========================================================================
+  if (isStudioArt && themeMeta.artwork) {
+    const borderCss =
+      safeBorder > 0.01 ? `1.5px solid ${themeMeta.accentHex}` : 'none';
+
+    // 1) DEDICATED COMPANION PANEL (Full unobstructed left 50% of secondary laptop screen!)
+    if (isCompanion) {
+      const scrimGradient = themeMeta.heroTopArt
+        ? `linear-gradient(180deg, ${themeMeta.scrimTop} 0%, rgba(9, 13, 25, 0.05) 28%, ${themeMeta.scrimMid} 45%, ${themeMeta.scrimBottom} 76%, rgba(7, 10, 20, 0.96) 100%)`
+        : `linear-gradient(180deg, ${themeMeta.scrimTop} 0%, ${themeMeta.scrimMid} 46%, ${themeMeta.scrimBottom} 100%)`;
+
+      return (
+        <div
+          data-color-scheme="dark"
+          style={rootStyle}
+          className="overlay-root-clean relative w-full h-full box-border p-1.5 flex flex-col"
+        >
+          <div
+            className="relative flex-1 w-full rounded-[28px] overflow-hidden flex flex-col min-h-0"
+            style={{
+              backgroundColor: '#0b0f1d',
+              border: borderCss,
+              boxShadow:
+                '0 18px 42px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+            }}
+          >
+            {/* Full-bleed Studio Artwork Canvas */}
+            <img
+              src={themeMeta.artwork}
+              alt={themeMeta.name}
+              draggable={false}
+              className={`absolute inset-0 w-full h-full object-cover pointer-events-none select-none ${
+                themeMeta.heroTopArt ? 'object-top' : 'object-center'
+              }`}
+              style={{ opacity: Math.max(0.75, safeOpacity) }}
+            />
+
+            {/* Theme-calibrated smooth scrim: keeps hero chibi vivid at top, razor-sharp dark stage below */}
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{ background: scrimGradient }}
+            />
+
+            {/* Subtle top accent sheen */}
+            <div
+              className="absolute inset-x-0 top-0 h-[2px] pointer-events-none opacity-65"
+              style={{
+                background: `linear-gradient(90deg, transparent 5%, ${themeMeta.accentHex} 50%, transparent 95%)`,
+              }}
+            />
+
+            <div className="relative z-10 flex-1 w-full flex flex-col min-h-0">
+              {children}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 2) COMPACT WIDGET MODE — CHIBI STUDIO PORTRAIT SPLIT CARD (unclipped adorable chibi left + crisp text right!)
+    if (themeMeta.category === 'chibi_studio') {
+      const cardOpacity = Math.max(0.84, safeOpacity);
+      return (
+        <div
+          data-color-scheme="dark"
+          style={rootStyle}
+          onMouseDown={handleDragMouseDown}
+          className={`overlay-root-clean relative w-full h-full box-border p-1.5 flex flex-col ${dragClass}`}
+        >
+          <div
+            className="relative flex-1 w-full rounded-[22px] overflow-hidden flex min-h-0"
+            style={{
+              backgroundColor: `rgba(11, 15, 28, ${cardOpacity})`,
+              border: borderCss,
+              boxShadow:
+                '0 12px 28px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.11)',
+            }}
+          >
+            {/* Left Portrait Hero Strip — showcases the Chibi head & shoulders crisply! */}
+            <div className="relative w-[114px] shrink-0 overflow-hidden bg-[#0c1020]">
+              <img
+                src={themeMeta.artwork}
+                alt={themeMeta.name}
+                draggable={false}
+                className="w-full h-full object-cover object-top scale-[1.18] origin-top pointer-events-none select-none"
+              />
+              {/* Soft right-edge blend into the reading pane */}
+              <div
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  background: `linear-gradient(90deg, transparent 58%, rgba(11, 15, 28, ${cardOpacity}) 100%), linear-gradient(180deg, transparent 70%, rgba(11, 15, 28, 0.55) 100%)`,
+                }}
+              />
+            </div>
+
+            {/* Right Reading Surface */}
+            <div
+              className={`relative flex-1 min-w-0 flex flex-col justify-between px-3.5 pb-3 box-border ${
+                showEditChrome ? 'pt-7' : 'pt-3'
+              }`}
+              style={{
+                background: `radial-gradient(circle at 90% 10%, ${themeMeta.accentSoft}, transparent 60%)`,
+              }}
+            >
+              {children}
+            </div>
+
+            {showEditChrome && (
+              <div className="pointer-events-none absolute inset-0 z-20 rounded-[22px] border border-dashed border-sky-300/65" />
+            )}
+            {renderEditToolbar('top-1.5 right-2')}
+            {renderResizeHandle('right-0 bottom-0 rounded-br-[21px] rounded-tl-xl')}
+          </div>
+        </div>
+      );
+    }
+
+    // 3) COMPACT WIDGET MODE — ATMOSPHERIC STUDIO ARTWORK CARD (full-bleed painted art + crisp dark frosted scrim!)
+    return (
+      <div
+        data-color-scheme="dark"
+        style={rootStyle}
+        onMouseDown={handleDragMouseDown}
+        className={`overlay-root-clean relative w-full h-full box-border p-1.5 flex flex-col ${dragClass}`}
+      >
+        <div
+          className="relative flex-1 w-full rounded-[22px] overflow-hidden flex flex-col min-h-0"
+          style={{
+            backgroundColor: '#0b0f1d',
+            border: borderCss,
+            boxShadow:
+              '0 12px 28px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
+          }}
+        >
+          <img
+            src={themeMeta.artwork}
+            alt={themeMeta.name}
+            draggable={false}
+            className={`absolute inset-0 w-full h-full object-cover pointer-events-none select-none ${
+              themeMeta.heroTopArt ? 'object-top' : 'object-center'
+            }`}
+            style={{ opacity: Math.max(0.72, safeOpacity) }}
+          />
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: `linear-gradient(155deg, ${themeMeta.scrimMid} 0%, ${themeMeta.scrimBottom} 100%)`,
+            }}
+          />
+
+          {showEditChrome && (
+            <div className="pointer-events-none absolute inset-0 z-20 rounded-[22px] border border-dashed border-sky-300/65" />
+          )}
+          {renderEditToolbar('top-1.5 right-2.5')}
+
+          <div
+            className={`relative z-10 flex-1 w-full flex flex-col justify-between px-4 pb-3 box-border min-h-0 ${
+              showEditChrome ? 'pt-7' : 'pt-3.5'
+            }`}
+          >
+            {children}
+          </div>
+
+          {renderResizeHandle('right-0 bottom-0 rounded-br-[21px] rounded-tl-xl')}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // COMPANION PANEL FALLBACK FOR CLASSIC / MINIMAL VECTOR THEMES
+  // =========================================================================
+  if (isCompanion) {
+    const compBg = isLight
+      ? `linear-gradient(160deg, rgba(252, 253, 255, ${safeOpacity}) 0%, rgba(241, 245, 252, 0.98) 100%)`
+      : `radial-gradient(circle at 18% 8%, ${themeMeta.accentSoft}, transparent 48%), linear-gradient(160deg, rgba(18, 23, 38, ${safeOpacity}) 0%, rgba(10, 14, 24, 0.97) 100%)`;
+    const compBorder =
+      safeBorder > 0.01 ? `1.5px solid ${themeMeta.accentHex}` : 'none';
+
+    return (
+      <div
+        data-color-scheme={colorScheme}
+        style={rootStyle}
+        className="overlay-root-clean relative w-full h-full box-border p-1.5 flex flex-col"
+      >
+        <div
+          className="relative flex-1 w-full rounded-[28px] overflow-hidden flex flex-col min-h-0"
+          style={{
+            background: compBg,
+            border: compBorder,
+            boxShadow: isLight
+              ? '0 14px 36px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255,255,255,0.85)'
+              : '0 18px 42px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255,255,255,0.10)',
+          }}
+        >
+          <div
+            className="absolute inset-x-0 top-0 h-[2.5px] pointer-events-none opacity-80"
+            style={{
+              background: `linear-gradient(90deg, transparent 5%, ${themeMeta.accentHex} 50%, transparent 95%)`,
+            }}
+          />
+          <div className="relative z-10 flex-1 w-full flex flex-col min-h-0">
+            {children}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // =========================================================================
   // OPTION E — CHIBI FOX SPEECH BUBBLE (Non-Stretched Razor-Sharp Bubble + Tail!)

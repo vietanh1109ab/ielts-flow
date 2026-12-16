@@ -5,8 +5,11 @@ import {
   Eye,
   EyeOff,
   Keyboard,
+  LayoutPanelLeft,
   Lock,
+  Monitor,
   Moon,
+  MousePointerClick,
   Sliders,
   Sun,
   Unlock,
@@ -14,29 +17,21 @@ import {
 import type {
   AnchorCorner,
   ColorScheme,
-  FrameTheme,
+  DisplayLayout,
+  MonitorInfoDto,
+  ScreenRegion,
   StudioSettingsPatch,
   UiSyncPayload,
   VocabDisplayMode,
 } from '../../lib/types';
-import { updateStudioSettings } from '../../lib/ipc';
+import { listMonitors, updateStudioSettings } from '../../lib/ipc';
 import { FrameChrome } from '../overlays/FrameChrome';
-
-const THEMES: Array<{
-  id: FrameTheme;
-  name: string;
-  tag: string;
-  desc: string;
-}> = [
-  { id: 'chibi_fox_bubble', name: 'Cáo Chibi & Bong bóng', tag: 'Mặc định', desc: 'Cáo tuyết 3 đuôi + bong bóng lời thoại mềm mại' },
-  { id: 'chamfer_hud', name: 'Chamfered HUD Shard', tag: 'Non-Rect', desc: 'Khung vát góc 45° kiểu Sci-Fi tối giản' },
-  { id: 'frosted_cloud', name: 'Frosted Cloud & Moon', tag: 'Non-Rect', desc: 'Đám mây kính mờ cùng trăng khuyết phát sáng' },
-  { id: 'ribbon_bookmark', name: 'Ribbon Bookmark', tag: 'Non-Rect', desc: 'Dải ruy-băng cắt đuôi én gắn khuy vàng' },
-  { id: 'obsidian_glass', name: 'Obsidian Glass', tag: 'Minimal', desc: 'Kính tối sang trọng theo ngôn ngữ Linear/Raycast' },
-  { id: 'chibi_owl', name: 'Cú Chibi Học giả', tag: 'Chibi', desc: 'Bé cú đeo kính ngồi trên nóc thẻ từ vựng' },
-  { id: 'dynamic_capsule', name: 'Dynamic Capsule', tag: 'Minimal', desc: 'Thanh viên thuốc mảnh hiện đại' },
-  { id: 'cozy_chibi_cat', name: 'Mèo Chibi Ấm áp', tag: 'Chibi', desc: 'Mèo cam nằm gọn cạnh khung học bài' },
-];
+import {
+  isStudioArtworkTheme,
+  THEME_CATALOG,
+  THEME_MAP,
+  type ThemeCategory,
+} from '../overlays/themeRegistry';
 
 const ANCHORS: Array<{ id: AnchorCorner; label: string }> = [
   { id: 'top_left', label: 'Trên Trái' },
@@ -54,6 +49,20 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
 
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [monitors, setMonitors] = useState<MonitorInfoDto[]>([]);
+  const [themeCat, setThemeCat] = useState<'all' | ThemeCategory>('all');
+
+  useEffect(() => {
+    void listMonitors()
+      .then(setMonitors)
+      .catch(() => {});
+  }, []);
+
+  const themeMeta = THEME_MAP[settings.theme] ?? THEME_MAP.spirit_fox_studio;
+  const filteredThemes =
+    themeCat === 'all'
+      ? THEME_CATALOG
+      : THEME_CATALOG.filter((item) => item.category === themeCat);
 
   // Local draft fields with dirty tracking so ambient word rotation NEVER wipes in-progress edits!
   const [opacityDraft, setOpacityDraft] = useState(Math.round(settings.opacity * 100));
@@ -190,8 +199,14 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
             </span>
             <div
               style={{
-                width: Math.min(430, Math.max(270, widthDraft)),
-                height: Math.min(245, Math.max(150, heightDraft)),
+                width:
+                  settings.displayLayout === 'companion_panel'
+                    ? 290
+                    : Math.min(430, Math.max(270, widthDraft)),
+                height:
+                  settings.displayLayout === 'companion_panel'
+                    ? 365
+                    : Math.min(245, Math.max(150, heightDraft)),
               }}
               className="pointer-events-none"
             >
@@ -199,6 +214,8 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 label="vocab-overlay"
                 theme={settings.theme}
                 colorScheme={settings.colorScheme}
+                displayLayout={settings.displayLayout}
+                alwaysInteractive={settings.alwaysInteractive}
                 opacity={opacityDraft / 100}
                 borderOpacity={borderOpacityDraft / 100}
                 interactive={false}
@@ -209,10 +226,32 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 collocationBadge={currentWord.collocation || undefined}
                 progressPct={58}
               >
-                <div className={`flex flex-col justify-between h-full ${settings.theme === 'frosted_cloud' ? 'text-center items-center' : 'text-left'}`}>
-                  <div>
-                    <div className={`flex items-baseline gap-1.5 flex-wrap ${settings.theme === 'frosted_cloud' ? 'justify-center' : ''}`}>
-                      <span className={`text-[16px] font-semibold ${settings.colorScheme === 'light' ? 'text-slate-900' : 'text-slate-50'}`}>
+                <div
+                  className={`flex flex-col justify-between h-full ${
+                    settings.displayLayout === 'companion_panel' ? 'p-3.5 justify-end' : ''
+                  } ${settings.theme === 'frosted_cloud' && settings.displayLayout !== 'companion_panel' ? 'text-center items-center' : 'text-left'}`}
+                >
+                  <div
+                    className={
+                      settings.displayLayout === 'companion_panel'
+                        ? 'rounded-2xl bg-[#0a0f1d]/80 border border-white/12 p-3 flex flex-col gap-1'
+                        : ''
+                    }
+                  >
+                    <div
+                      className={`flex items-baseline gap-1.5 flex-wrap ${
+                        settings.theme === 'frosted_cloud' && settings.displayLayout !== 'companion_panel'
+                          ? 'justify-center'
+                          : ''
+                      }`}
+                    >
+                      <span
+                        className={`text-[16px] font-semibold ${
+                          settings.colorScheme === 'light' && !isStudioArtworkTheme(settings.theme)
+                            ? 'text-slate-900'
+                            : 'text-slate-50'
+                        }`}
+                      >
                         {currentWord.lemma}
                       </span>
                       <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-400/18 text-indigo-200 shrink-0">
@@ -220,19 +259,19 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                       </span>
                     </div>
                     {settings.vocabMode !== 'micro' && currentWord.ipaUk && (
-                      <div className="text-[11px] font-ipa text-sky-300/85 mt-0.5">
+                      <div className={`text-[11px] font-ipa mt-0.5 ${themeMeta.ipaClass}`}>
                         {currentWord.ipaUk}
                       </div>
                     )}
-                    <div className="text-[13px] font-medium text-emerald-200/95 mt-0.5 line-clamp-1">
+                    <div className={`text-[13px] font-medium mt-0.5 line-clamp-1 ${themeMeta.meaningClass}`}>
                       {currentWord.meaningVi}
                     </div>
+                    {settings.vocabMode !== 'micro' && currentWord.exampleEn && (
+                      <div className="text-[11px] text-slate-300/90 italic line-clamp-2 mt-0.5">
+                        {currentWord.exampleEn}
+                      </div>
+                    )}
                   </div>
-                  {settings.vocabMode !== 'micro' && currentWord.exampleEn && (
-                    <div className="text-[11px] text-slate-400 italic line-clamp-2">
-                      {currentWord.exampleEn}
-                    </div>
-                  )}
                 </div>
               </FrameChrome>
             </div>
@@ -243,11 +282,19 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
             <span className="text-[10.5px] uppercase tracking-wider font-semibold text-slate-400">
               Trạng thái 2 · Tự chuyển Trắc nghiệm (cùng 1 khung)
             </span>
-            <div style={{ width: 390, height: 245 }} className="pointer-events-none">
+            <div
+              style={{
+                width: settings.displayLayout === 'companion_panel' ? 290 : 390,
+                height: settings.displayLayout === 'companion_panel' ? 365 : 245,
+              }}
+              className="pointer-events-none"
+            >
               <FrameChrome
                 label="vocab-overlay"
                 theme={settings.theme}
                 colorScheme={settings.colorScheme}
+                displayLayout={settings.displayLayout}
+                alwaysInteractive={settings.alwaysInteractive}
                 opacity={opacityDraft / 100}
                 borderOpacity={borderOpacityDraft / 100}
                 interactive={false}
@@ -256,27 +303,45 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 mascotMood="curious"
                 hudTag="ACTIVE RECALL"
               >
-                <div className="flex flex-col justify-between h-full text-left">
-                  <div>
-                    <div className="text-[9.5px] uppercase tracking-wider text-sky-300 font-semibold">
-                      {reviewPreview.questionTypeLabel}
-                    </div>
-                    <div className={`text-[13.5px] font-semibold mt-0.5 line-clamp-2 ${settings.colorScheme === 'light' ? 'text-slate-900' : 'text-slate-50'}`}>
-                      {reviewPreview.prompt}
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-1 mt-1">
-                    {reviewPreview.options.slice(0, 3).map((opt, idx) => (
-                      <div
-                        key={opt.index}
-                        className="px-2.5 py-1 rounded-xl bg-white/[0.07] text-[11px] text-slate-100 truncate"
-                      >
-                        <span className="text-sky-300 font-mono mr-1.5">
-                          {String.fromCharCode(65 + idx)}
-                        </span>
-                        {opt.label}
+                <div
+                  className={`flex flex-col justify-between h-full text-left ${
+                    settings.displayLayout === 'companion_panel' ? 'p-3.5 justify-end' : ''
+                  }`}
+                >
+                  <div
+                    className={
+                      settings.displayLayout === 'companion_panel'
+                        ? 'rounded-2xl bg-[#0a0f1d]/82 border border-white/12 p-3 flex flex-col gap-1.5'
+                        : 'flex flex-col justify-between h-full'
+                    }
+                  >
+                    <div>
+                      <div className="text-[9.5px] uppercase tracking-wider text-sky-300 font-semibold">
+                        {reviewPreview.questionTypeLabel}
                       </div>
-                    ))}
+                      <div
+                        className={`text-[13.5px] font-semibold mt-0.5 line-clamp-2 ${
+                          settings.colorScheme === 'light' && !isStudioArtworkTheme(settings.theme)
+                            ? 'text-slate-900'
+                            : 'text-slate-50'
+                        }`}
+                      >
+                        {reviewPreview.prompt}
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-1 mt-1">
+                      {reviewPreview.options.slice(0, 3).map((opt, idx) => (
+                        <div
+                          key={opt.index}
+                          className="px-2.5 py-1 rounded-xl bg-white/[0.08] text-[11px] text-slate-100 truncate"
+                        >
+                          <span className="text-sky-300 font-mono mr-1.5">
+                            {String.fromCharCode(65 + idx)}
+                          </span>
+                          {opt.label}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </FrameChrome>
@@ -285,31 +350,181 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
         </div>
       </div>
 
-      {/* 8 Frame Theme Selector */}
+      {/* Multi-Monitor, Half-Screen Region & Direct Interaction Panel */}
       <section className="rounded-2xl bg-[#121624] border border-white/[0.07] p-5 flex flex-col gap-3.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[14px] font-semibold text-white">Chọn khung hiển thị (8 thiết kế)</h2>
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-[14px] font-semibold text-white flex items-center gap-2">
+            <Monitor className="w-4 h-4 text-emerald-400" />
+            <span>Màn hình đích, Vùng 1/2 màn phụ & Quyền thao tác chuột</span>
+          </h2>
+          <span className="text-[11px] text-slate-400">
+            Tận dụng màn hình phụ không dùng mà không vướng màn hình làm việc chính
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Target Monitor */}
+          <label className="flex flex-col gap-1.5 text-[12px]">
+            <span className="text-slate-300 font-medium">Màn hình hiển thị</span>
+            <select
+              value={settings.vocabOverlay.monitorId ?? ''}
+              onChange={(e) =>
+                void applyPatch(
+                  { vocabMonitorId: e.target.value },
+                  'Đã chuyển màn hình hiển thị',
+                )
+              }
+              className="px-3 py-2 rounded-xl bg-[#0b0e18] border border-white/10 text-[12px] text-slate-100 outline-none focus:border-indigo-400"
+            >
+              <option value="">Tự động (Màn hình chính)</option>
+              {monitors.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.friendlyName} — {m.positionLabel}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Screen Region */}
+          <label className="flex flex-col gap-1.5 text-[12px]">
+            <span className="text-slate-300 font-medium">Vùng màn hình</span>
+            <select
+              value={settings.vocabOverlay.region}
+              onChange={(e) =>
+                void applyPatch(
+                  { vocabRegion: e.target.value as ScreenRegion },
+                  'Đã cập nhật vùng hiển thị',
+                )
+              }
+              className="px-3 py-2 rounded-xl bg-[#0b0e18] border border-white/10 text-[12px] text-slate-100 outline-none focus:border-indigo-400"
+            >
+              <option value="left_half">Chỉ 1/2 Bên Trái (Khuyên dùng cho màn phụ)</option>
+              <option value="full">Toàn màn hình</option>
+              <option value="right_half">Chỉ 1/2 Bên Phải</option>
+            </select>
+          </label>
+
+          {/* Display Layout */}
+          <div className="flex flex-col gap-1.5 text-[12px]">
+            <span className="text-slate-300 font-medium flex items-center gap-1">
+              <LayoutPanelLeft className="w-3.5 h-3.5 text-sky-300" />
+              <span>Bố cục hiển thị</span>
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'companion_panel' as DisplayLayout, label: 'Companion' },
+                  { id: 'widget' as DisplayLayout, label: 'Widget nhỏ' },
+                ]
+              ).map((lay) => (
+                <button
+                  key={lay.id}
+                  type="button"
+                  onClick={() =>
+                    void applyPatch(
+                      { displayLayout: lay.id },
+                      lay.id === 'companion_panel'
+                        ? 'Đã bật Bảng học Companion'
+                        : 'Đã chuyển về Thẻ nổi Widget',
+                    )
+                  }
+                  className={`py-2 px-2 rounded-xl border text-[11.5px] font-medium cursor-pointer transition-all ${
+                    settings.displayLayout === lay.id
+                      ? 'bg-indigo-500/25 border-indigo-400/60 text-white'
+                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {lay.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Always Interactive Permission */}
+          <div className="flex flex-col gap-1.5 text-[12px]">
+            <span className="text-slate-300 font-medium flex items-center gap-1">
+              <MousePointerClick className="w-3.5 h-3.5 text-amber-300" />
+              <span>Thao tác chuột trực tiếp</span>
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                void applyPatch(
+                  { alwaysInteractive: !settings.alwaysInteractive },
+                  !settings.alwaysInteractive
+                    ? 'Đã bật thao tác chuột trực tiếp (không cần Alt+1)'
+                    : 'Đã chuyển về Click-through (dùng Alt+1 khi cần)',
+                )
+              }
+              className={`py-2 px-3 rounded-xl border text-[11.5px] font-semibold flex items-center justify-between cursor-pointer transition-all ${
+                settings.alwaysInteractive
+                  ? 'bg-emerald-500/22 border-emerald-400/55 text-emerald-100'
+                  : 'bg-white/[0.04] border-white/[0.08] text-slate-300 hover:bg-white/[0.08]'
+              }`}
+            >
+              <span>{settings.alwaysInteractive ? 'Luôn bấm được' : 'Click-through'}</span>
+              <span className="text-[10px] opacity-80">
+                {settings.alwaysInteractive ? 'ON' : 'OFF'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 20 Studio Frame Theme Visual Gallery */}
+      <section className="rounded-2xl bg-[#121624] border border-white/[0.07] p-5 flex flex-col gap-3.5">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <h2 className="text-[14px] font-semibold text-white">
+              Bộ sưu tập 20 mẫu khung Studio & Chibi
+            </h2>
+            <p className="text-[11.5px] text-slate-400 mt-0.5">
+              12 mẫu minh họa Studio mới siêu sắc nét + 8 mẫu tối giản cổ điển
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {(
+              [
+                { id: 'all' as const, label: 'Tất cả (20)' },
+                { id: 'chibi_studio' as const, label: '🦊 Chibi (4)' },
+                { id: 'art_atmosphere' as const, label: '🎨 Nghệ thuật (8)' },
+                { id: 'minimal_hud' as const, label: '✨ Tối giản (8)' },
+              ]
+            ).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setThemeCat(cat.id)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium border cursor-pointer transition-all ${
+                  themeCat === cat.id
+                    ? 'bg-indigo-500/25 border-indigo-400/55 text-white'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+
             {(['dark', 'light'] as ColorScheme[]).map((scheme) => (
               <button
                 key={scheme}
                 type="button"
                 onClick={() => void applyPatch({ colorScheme: scheme }, 'Đã đổi chế độ màu')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] border cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11.5px] border cursor-pointer ${
                   settings.colorScheme === scheme
                     ? 'bg-indigo-500/25 border-indigo-400/50 text-white'
                     : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
                 }`}
               >
                 {scheme === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-                <span>{scheme === 'dark' ? 'Dark Mode' : 'Light Mode'}</span>
+                <span>{scheme === 'dark' ? 'Dark' : 'Light'}</span>
               </button>
             ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {THEMES.map((t) => {
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+          {filteredThemes.map((t) => {
             const active = settings.theme === t.id;
             return (
               <button
@@ -317,21 +532,48 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 type="button"
                 disabled={saving}
                 onClick={() => void applyPatch({ theme: t.id }, `Đã áp dụng ${t.name}`)}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                className={`group relative rounded-2xl overflow-hidden border text-left transition-all cursor-pointer min-h-[146px] flex flex-col justify-end p-3 ${
                   active
-                    ? 'bg-indigo-500/20 border-indigo-400/60 shadow-md shadow-indigo-500/10'
-                    : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]'
+                    ? 'border-indigo-300 ring-2 ring-indigo-400/50 shadow-lg shadow-indigo-500/20'
+                    : 'border-white/[0.09] hover:border-white/30'
                 }`}
+                style={{ backgroundColor: '#101524' }}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[12.5px] font-semibold text-white truncate">
+                {t.artwork ? (
+                  <img
+                    src={t.artwork}
+                    alt={t.name}
+                    draggable={false}
+                    className="absolute inset-0 w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      background: `radial-gradient(circle at 25% 20%, ${t.accentSoft}, transparent 60%), linear-gradient(155deg, #171e34 0%, #0b0f1c 100%)`,
+                    }}
+                  />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-[#080c18]/95 via-[#080c18]/45 to-transparent" />
+
+                <span className="absolute top-2.5 left-2.5 z-10 text-[9.5px] px-1.5 py-0.5 rounded-md bg-black/55 backdrop-blur-sm border border-white/10 text-indigo-100 font-medium">
+                  {t.tag}
+                </span>
+
+                {active && (
+                  <span className="absolute top-2.5 right-2.5 z-10 w-5 h-5 rounded-full bg-indigo-500 text-white flex items-center justify-center shadow">
+                    <Check className="w-3 h-3" />
+                  </span>
+                )}
+
+                <div className="relative z-10">
+                  <div className="text-[12.5px] font-semibold text-white leading-tight truncate">
                     {t.name}
-                  </span>
-                  <span className="text-[9.5px] px-1.5 py-0.5 rounded-md bg-white/[0.08] text-indigo-200 shrink-0">
-                    {t.tag}
-                  </span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-300/90 mt-0.5 line-clamp-2 leading-snug">
+                    {t.desc}
+                  </p>
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1 leading-snug">{t.desc}</p>
               </button>
             );
           })}

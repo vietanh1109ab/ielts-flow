@@ -16,13 +16,13 @@ use tauri::{Manager, RunEvent};
 
 use crate::audio::AudioService;
 use crate::commands::control_center::{
-    create_manual_backup_cmd, delete_custom_vocabulary_word_cmd, export_vocabulary_data_cmd,
-    get_autostart_status_cmd, get_data_licenses_cmd, get_overview_dashboard_cmd,
-    get_practice_question_cmd, import_vocabulary_data_cmd, install_piper_voice_cmd,
-    list_database_backups_cmd, open_control_center, reset_vocabulary_progress_cmd,
-    restore_database_backup_cmd, search_vocabulary_library_cmd, set_autostart_enabled_cmd,
-    set_vocabulary_ignored_cmd, submit_practice_answer_cmd, update_studio_settings_cmd,
-    upsert_vocabulary_word_cmd,
+    complete_onboarding_cmd, create_manual_backup_cmd, delete_custom_vocabulary_word_cmd,
+    export_vocabulary_data_cmd, get_autostart_status_cmd, get_data_licenses_cmd,
+    get_overview_dashboard_cmd, get_practice_question_cmd, import_vocabulary_data_cmd,
+    install_piper_voice_cmd, list_database_backups_cmd, list_monitors_cmd, open_control_center,
+    reset_vocabulary_progress_cmd, restore_database_backup_cmd, search_vocabulary_library_cmd,
+    set_autostart_enabled_cmd, set_vocabulary_ignored_cmd, submit_practice_answer_cmd,
+    update_studio_settings_cmd, upsert_vocabulary_word_cmd,
 };
 use crate::commands::phase5::{
     clear_ai_api_key_cmd, close_quick_dict_cmd, explain_word_with_ai_cmd, has_ai_api_key_cmd,
@@ -91,6 +91,7 @@ pub fn run() {
                 .map_err(|e| format!("Failed to initialize SQLite database: {e}"))?;
             let settings = load_settings(db.conn())
                 .map_err(|e| format!("Failed to load settings: {e}"))?;
+            let onboarding_done = settings.onboarding_completed_v2;
 
             // Create rolling daily VACUUM INTO backup once per local calendar day
             let now = now_epoch_secs();
@@ -171,6 +172,10 @@ pub fn run() {
                             rt.smart_hide_vocab = decision.hide_vocab;
                             rt.smart_hide_review = decision.hide_review;
                             rt.smart_hide_reason = decision.reason;
+                            if decision.hide_vocab {
+                                rt.typing_focus_active = false;
+                                rt.typing_prev_hwnd = None;
+                            }
                             true
                         } else {
                             false
@@ -302,10 +307,23 @@ pub fn run() {
                 }
             });
 
-            // Optional CLI triggers (`--open-quiz` / `--open-studio`) for quick desktop shortcuts & QA verification
+            // Initial Setup Wizard on first run (or upgraded from v1.1.0!) or explicit `--open-setup`
+            let skip_onboarding = std::env::args().any(|a| a == "--skip-onboarding");
+            let open_setup_arg = std::env::args().any(|a| a == "--open-setup");
             let open_quiz_arg = std::env::args().any(|a| a == "--open-quiz");
             let open_studio_arg = std::env::args().any(|a| a == "--open-studio");
-            if open_quiz_arg || open_studio_arg {
+            let needs_onboarding = !onboarding_done && !skip_onboarding;
+
+            if needs_onboarding || open_setup_arg {
+                let setup_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(320)).await;
+                    crate::commands::control_center::open_control_center_window(
+                        &setup_app,
+                        Some("setup".to_string()),
+                    );
+                });
+            } else if open_quiz_arg || open_studio_arg {
                 let cli_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
@@ -349,6 +367,8 @@ pub fn run() {
             submit_review_answer,
             submit_review_preview_answer,
             open_control_center,
+            list_monitors_cmd,
+            complete_onboarding_cmd,
             get_overview_dashboard_cmd,
             search_vocabulary_library_cmd,
             upsert_vocabulary_word_cmd,

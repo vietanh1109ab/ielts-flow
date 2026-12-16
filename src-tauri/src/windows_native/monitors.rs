@@ -1,4 +1,74 @@
+use serde::{Deserialize, Serialize};
+
 use crate::overlay::geometry::MonitorWorkArea;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfoDto {
+    pub id: String,
+    pub friendly_name: String,
+    pub position_label: String,
+    pub is_primary: bool,
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale_factor: f64,
+    pub recommended_left_half: bool,
+}
+
+pub fn list_monitor_dtos() -> Vec<MonitorInfoDto> {
+    let monitors = enumerate_monitors();
+    let primary = monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .or_else(|| monitors.first())
+        .cloned();
+
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            let width = (m.right - m.left).max(1);
+            let height = (m.bottom - m.top).max(1);
+            let (position_label, is_left_secondary) = if m.is_primary {
+                ("Màn hình chính".to_string(), false)
+            } else if let Some(ref p) = primary {
+                if m.right <= p.left + 120 {
+                    ("Màn phụ bên trái (Laptop)".to_string(), true)
+                } else if m.left >= p.right - 120 {
+                    ("Màn phụ bên phải".to_string(), false)
+                } else if m.bottom <= p.top + 120 {
+                    ("Màn phụ phía trên".to_string(), false)
+                } else {
+                    ("Màn hình phụ".to_string(), false)
+                }
+            } else {
+                ("Màn hình phụ".to_string(), false)
+            };
+
+            let short_dev = m.id.trim_start_matches("\\\\.\\");
+            let friendly_name = if m.is_primary {
+                format!("Màn chính ({short_dev})")
+            } else {
+                format!("Màn phụ {} ({short_dev})", idx + 1)
+            };
+
+            MonitorInfoDto {
+                id: m.id,
+                friendly_name,
+                position_label,
+                is_primary: m.is_primary,
+                left: m.left,
+                top: m.top,
+                width,
+                height,
+                scale_factor: m.scale_factor,
+                recommended_left_half: is_left_secondary,
+            }
+        })
+        .collect()
+}
 
 #[cfg(target_os = "windows")]
 pub fn enumerate_monitors() -> Vec<MonitorWorkArea> {

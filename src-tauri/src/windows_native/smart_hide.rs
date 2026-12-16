@@ -221,8 +221,14 @@ pub fn evaluate_smart_hide(
 
     let fg_mon = probe.monitor_id.as_deref();
     let vocab_mon = resolve_overlay_monitor_id(settings.vocab_overlay.monitor_id.as_deref(), monitors);
-    let review_mon =
-        resolve_overlay_monitor_id(settings.review_overlay.monitor_id.as_deref(), monitors);
+    // In unified single-overlay mode, in-place Quiz renders inside the Vocab overlay window,
+    // so review Smart Hide MUST track vocab_overlay's monitor rather than a stale primary fallback!
+    let review_target_mon = if settings.unified_single_overlay_v2 {
+        settings.vocab_overlay.monitor_id.as_deref()
+    } else {
+        settings.review_overlay.monitor_id.as_deref()
+    };
+    let review_mon = resolve_overlay_monitor_id(review_target_mon, monitors);
 
     let hide_vocab = vocab_mon.as_deref() == fg_mon;
     let hide_review = review_mon.as_deref() == fg_mon;
@@ -394,6 +400,7 @@ mod tests {
     fn test_smart_hide_per_monitor_game_vs_all_monitors_and_dnd() {
         let monitors = two_monitors();
         let mut settings = AppSettings::default();
+        settings.unified_single_overlay_v2 = false;
         settings.vocab_overlay.monitor_id = Some(r"\\.\DISPLAY2".to_string());
         settings.review_overlay.monitor_id = Some(r"\\.\DISPLAY1".to_string());
 
@@ -443,5 +450,48 @@ mod tests {
         assert!(rect_covers_monitor(-2, -2, 1922, 1082, 0, 0, 1920, 1080));
         // Maximized normal window stops above taskbar -> NOT fullscreen!
         assert!(!rect_covers_monitor(0, 0, 1920, 1032, 0, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn test_smart_hide_unified_overlay_on_secondary_keeps_quiz_alive_during_primary_fullscreen() {
+        let mut settings = AppSettings::default();
+        settings.unified_single_overlay_v2 = true;
+        settings.smart_hide_all_monitors = false;
+        settings.vocab_overlay.monitor_id = Some(r"\\.\DISPLAY1".to_string());
+        settings.review_overlay.monitor_id = None;
+
+        let monitors = vec![
+            MonitorWorkArea {
+                id: r"\\.\DISPLAY5".to_string(),
+                is_primary: true,
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1032,
+                scale_factor: 1.0,
+            },
+            MonitorWorkArea {
+                id: r"\\.\DISPLAY1".to_string(),
+                is_primary: false,
+                left: -1920,
+                top: 81,
+                right: 0,
+                bottom: 1101,
+                scale_factor: 1.25,
+            },
+        ];
+
+        let primary_fullscreen = ForegroundProbe {
+            process_name: Some("chrome.exe".to_string()),
+            window_class: Some("Chrome_WidgetWin_1".to_string()),
+            monitor_id: Some(r"\\.\DISPLAY5".to_string()),
+            is_borderless_fullscreen: true,
+            shell_state: ShellBusyState::AcceptsNotifications,
+            is_own_process: false,
+        };
+
+        let dec = evaluate_smart_hide(&settings, &primary_fullscreen, &monitors, 1000);
+        assert!(!dec.hide_vocab, "Secondary monitor Vocab must stay visible during primary fullscreen");
+        assert!(!dec.hide_review, "Secondary monitor unified Quiz must NOT be blocked during primary fullscreen");
     }
 }

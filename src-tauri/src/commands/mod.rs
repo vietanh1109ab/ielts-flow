@@ -31,10 +31,12 @@ use crate::learning::scheduler::{
     pick_next_ambient_word, record_active_review, record_passive_exposure_gated, total_word_count,
 };
 use crate::overlay::config::{
-    AppSettings, FrameTheme, LearningSummaryDto, UiSyncPayload, VocabDisplayMode, WordCardDto,
+    AppSettings, DisplayLayout, FrameTheme, LearningSummaryDto, UiSyncPayload, VocabDisplayMode,
+    WordCardDto,
 };
 use crate::overlay::geometry::{
-    apply_bottom_right_resize, clamp_logical_size, compute_clamped_rect, rect_to_placement_offset,
+    apply_bottom_right_resize, clamp_logical_size, compute_layout_rect,
+    effective_region_work_area, is_target_monitor_disconnected, rect_to_placement_offset,
     PhysicalRect,
 };
 use crate::overlay::state::OverlayRuntimeState;
@@ -389,27 +391,52 @@ fn restore_typing_focus_on_main(app: &AppHandle, prev_hwnd: Option<isize>) {
 pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
     let managed = app.state::<ManagedAppState>();
     let snap = build_sync_snapshot(&managed);
-    let payload = snap.payload;
+    let mut payload = snap.payload;
     let monitors = enumerate_monitors();
 
+    let onboarding_ready = payload.settings.onboarding_completed_v2;
     let review_session_open = snap.review_visible;
-    let review_visible_now =
-        review_session_open && !payload.temporarily_hidden && !snap.smart_hide_vocab;
-    let vocab_visible = (payload.settings.vocab_overlay.visible || review_session_open)
+    let review_visible_now = onboarding_ready
+        && review_session_open
+        && !payload.temporarily_hidden
+        && !snap.smart_hide_vocab;
+    let vocab_visible = onboarding_ready
+        && (payload.settings.vocab_overlay.visible || review_session_open)
         && !payload.temporarily_hidden
         && !snap.smart_hide_vocab;
 
-    // While an in-place quiz is active inside the unified overlay, ensure comfortable min size
-    // without overwriting the user's preferred passive vocab size!
+    // Safe Unplug Fallback: if the user's pinned secondary monitor is disconnected, downgrade
+    // in-memory layout to compact Widget on Full primary monitor (without overwriting their saved
+    // dual-monitor config in SQLite so reconnecting restores CompanionPanel automatically!).
+    let disconnected_fallback =
+        is_target_monitor_disconnected(&payload.settings.vocab_overlay, &monitors);
+    let effective_layout = if disconnected_fallback {
+        DisplayLayout::Widget
+    } else {
+        payload.settings.display_layout
+    };
+    let effective_always_interactive = if disconnected_fallback {
+        false
+    } else {
+        payload.settings.always_interactive
+    };
+    if disconnected_fallback {
+        payload.settings.display_layout = DisplayLayout::Widget;
+        payload.settings.always_interactive = false;
+    }
+
+    // While an in-place quiz is active in Widget mode, ensure comfortable min size without
+    // overwriting the user's preferred passive vocab size (CompanionPanel is already spacious!).
     let mut effective_placement = payload.settings.vocab_overlay.clone();
-    if review_visible_now {
-        let is_cloud = payload.settings.theme == crate::overlay::config::FrameTheme::FrostedCloud;
+    if review_visible_now && effective_layout == DisplayLayout::Widget {
+        let is_cloud = payload.settings.theme == FrameTheme::FrostedCloud;
         effective_placement.width = effective_placement.width.max(if is_cloud { 456.0 } else { 424.0 });
         effective_placement.height = effective_placement.height.max(if is_cloud { 318.0 } else { 286.0 });
     }
-    let vocab_rect = compute_clamped_rect(&effective_placement, &monitors);
+    let vocab_rect = compute_layout_rect(&effective_placement, effective_layout, &monitors);
 
     let interactive_mode = payload.interactive_mode;
+    let always_interactive = effective_always_interactive;
     let typing_focus_active = payload.typing_focus_active;
     let ephemeral_type = if review_visible_now && !typing_focus_active && !snap.review_feedback_pending
     {
@@ -426,8 +453,8 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
 
         // Unified Single Overlay (Passive Vocab ⇄ Active Recall Quiz in-place!)
         if let Some(win) = app_for_main.get_webview_window(VOCAB_WINDOW_LABEL) {
-            // Click-through during passive vocab; clickable during Alt+1 edit mode OR in-place Quiz!
-            let click_through = !interactive_mode && !review_visible_now;
+            // Click-through ONLY when not always_interactive (secondary monitor mode!), not Alt+1, and not Quiz!
+            let click_through = !always_interactive && !interactive_mode && !review_visible_now;
             if vocab_visible {
                 VOCAB_CURRENTLY_HIDDEN.store(false, Ordering::SeqCst);
                 let _ = apply_physical_rect(&win, vocab_rect);
@@ -1107,7 +1134,13 @@ pub fn save_overlay_rect(
             width,
             height,
         };
-        let (ox, oy) = rect_to_placement_offset(rect, mon, target.anchor);
+        // If dragged onto a DIFFERENT monitor, clear any LeftHalf/RightHalf region pin so
+        // dragging a Widget onto primary monitor never snaps back to the left half!
+        if target.monitor_id.as_deref() != Some(mon.id.as_str()) {
+            target.region = crate::overlay::config::ScreenRegion::Full;
+        }
+        let region_mon = effective_region_work_area(mon, target.region);
+        let (ox, oy) = rect_to_placement_offset(rect, &region_mon, target.anchor);
         target.monitor_id = Some(mon.id.clone());
         target.offset_x = ox;
         target.offset_y = oy;

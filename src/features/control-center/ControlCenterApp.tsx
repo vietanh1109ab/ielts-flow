@@ -9,6 +9,7 @@ import {
   Settings,
   Sliders,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import type { UiSyncPayload } from '../../lib/types';
 import {
@@ -24,8 +25,10 @@ import { PracticePage } from './PracticePage';
 import { OverlayStudioPage } from './OverlayStudioPage';
 import { SettingsPage } from './SettingsPage';
 import { PlacementModal } from './PlacementModal';
+import { OnboardingWizard } from './OnboardingWizard';
 
 export type ControlCenterTab =
+  | 'setup'
   | 'overview'
   | 'library'
   | 'practice'
@@ -33,22 +36,22 @@ export type ControlCenterTab =
   | 'settings';
 
 const NAV_ITEMS: Array<{
-  id: ControlCenterTab;
+  id: Exclude<ControlCenterTab, 'setup'>;
   label: string;
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Overview', subtitle: 'Tiến độ & Chế độ học', icon: LayoutDashboard },
-  { id: 'library', label: 'Vocabulary Library', subtitle: 'Kho 3,800+ từ & cụm từ', icon: BookOpen },
+  { id: 'library', label: 'Vocabulary Library', subtitle: 'Kho 4,197 từ & cụm từ', icon: BookOpen },
   { id: 'practice', label: 'Practice Mode', subtitle: 'Luyện tập 7 dạng bài', icon: GraduationCap },
-  { id: 'studio', label: 'Overlay Studio', subtitle: '8 khung & live preview', icon: Sliders },
+  { id: 'studio', label: 'Overlay Studio', subtitle: '20 khung Studio & Màn phụ', icon: Sliders },
   { id: 'settings', label: 'Settings', subtitle: 'Audio, Sao lưu & Hệ thống', icon: Settings },
 ];
 
 function parseInitialTab(): ControlCenterTab {
   if (typeof window === 'undefined') return 'overview';
   const param = new URLSearchParams(window.location.search).get('tab');
-  if (param && ['overview', 'library', 'practice', 'studio', 'settings'].includes(param)) {
+  if (param && ['setup', 'overview', 'library', 'practice', 'studio', 'settings'].includes(param)) {
     return param as ControlCenterTab;
   }
   return 'overview';
@@ -91,7 +94,7 @@ export const ControlCenterApp: React.FC = () => {
             setShowPlacement(true);
             return;
           }
-          if (['overview', 'library', 'practice', 'studio', 'settings'].includes(target)) {
+          if (['setup', 'overview', 'library', 'practice', 'studio', 'settings'].includes(target)) {
             setTab(target as ControlCenterTab);
           }
         });
@@ -117,6 +120,21 @@ export const ControlCenterApp: React.FC = () => {
       <div className="h-screen w-screen flex items-center justify-center bg-[#0b0d14] text-slate-400 text-sm">
         Đang tải IELTS Flow Control Center...
       </div>
+    );
+  }
+
+  // Full-window Initial Setup Wizard (opens first on startup until completed, or anytime via Tray / Sidebar!)
+  if (tab === 'setup') {
+    return (
+      <OnboardingWizard
+        syncState={syncState}
+        onFinishAndOpenControlCenter={(openPlacement) => {
+          setTab('overview');
+          if (openPlacement) {
+            setShowPlacement(true);
+          }
+        }}
+      />
     );
   }
 
@@ -203,6 +221,15 @@ export const ControlCenterApp: React.FC = () => {
                 ? `Tra từ nhanh (${syncState.settings.hotkeyQuickDict})`
                 : 'Tra từ nhanh Offline'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab('setup')}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/14 hover:bg-emerald-500/24 border border-emerald-400/35 text-emerald-100 text-[12px] font-medium transition-colors cursor-pointer"
+          >
+            <Wand2 className="w-3.5 h-3.5 text-emerald-300" />
+            <span>Thiết lập màn hình & Khung</span>
           </button>
 
           <button

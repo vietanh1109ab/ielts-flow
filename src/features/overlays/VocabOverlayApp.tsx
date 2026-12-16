@@ -6,16 +6,22 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  EyeOff,
   HelpCircle,
   Keyboard,
   Lightbulb,
+  Palette,
+  Settings,
   Sparkles,
   Star,
   Volume2,
+  X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import type {
   Accent,
+  FrameTheme,
   ReviewHotkeyActionPayload,
   ReviewOptionDto,
   ReviewQuestionDto,
@@ -25,16 +31,26 @@ import {
   enterReviewTypingFocus,
   exitReviewTypingFocus,
   getBootstrapState,
+  openControlCenter,
   playWordAudio,
+  setFrameTheme,
   snoozeReview,
   submitReviewAnswer,
   subscribeReviewHotkeyAction,
   subscribeStateSync,
+  temporaryHideOverlays,
+  triggerReviewNow,
   vocabMarkStatus,
   vocabNavigate,
   vocabToggleFavorite,
 } from '../../lib/ipc';
 import { FrameChrome } from './FrameChrome';
+import {
+  isStudioArtworkTheme,
+  THEME_CATALOG,
+  THEME_MAP,
+  type ThemeCategory,
+} from './themeRegistry';
 
 const preventFocusMouseDown = (e: React.MouseEvent) => {
   e.preventDefault();
@@ -62,9 +78,21 @@ function formatItemBadge(itemType: string, pos: string): string {
   }
 }
 
+function formatOptionLabel(label: string, questionType: ReviewQuestionDto['questionType']): string {
+  const trimmed = label.trim();
+  if (!trimmed) return trimmed;
+  // Normalize Vietnamese meaning glosses in en_to_vi so all options start consistently capitalized
+  if (questionType === 'en_to_vi') {
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  }
+  return trimmed;
+}
+
 export const VocabOverlayApp: React.FC = () => {
   const [state, setState] = useState<UiSyncPayload | null>(null);
   const [audioNote, setAudioNote] = useState<string | null>(null);
+  const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
+  const [themeCat, setThemeCat] = useState<'all' | ThemeCategory>('all');
 
   // In-place Active Recall / Quiz state (morphs inside this single Top-Left widget!)
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -105,6 +133,12 @@ export const VocabOverlayApp: React.FC = () => {
     setFlipped(false);
     setTypedText('');
   }, [questionIdentity]);
+
+  useEffect(() => {
+    if (isQuizActive) {
+      setThemeDrawerOpen(false);
+    }
+  }, [isQuizActive]);
 
   useEffect(() => {
     if (state?.typingFocusActive && inputRef.current) {
@@ -290,11 +324,15 @@ export const VocabOverlayApp: React.FC = () => {
   } = state;
   const mode = settings.vocabMode;
   const theme = settings.theme;
-  const isLight = settings.colorScheme === 'light';
-  const isCloud = theme === 'frosted_cloud';
-  const isHud = theme === 'chamfer_hud';
-  const isFox = theme === 'chibi_fox_bubble';
-  const isRibbon = theme === 'ribbon_bookmark';
+  const themeMeta = THEME_MAP[theme] ?? THEME_MAP.spirit_fox_studio;
+  const isStudioArt = isStudioArtworkTheme(theme);
+  const isCompanion = settings.displayLayout === 'companion_panel';
+  const showDirectControls = settings.alwaysInteractive || interactiveMode;
+  const isLight = settings.colorScheme === 'light' && !isStudioArt;
+  const isCloud = !isCompanion && theme === 'frosted_cloud';
+  const isHud = !isCompanion && theme === 'chamfer_hud';
+  const isFox = !isCompanion && theme === 'chibi_fox_bubble';
+  const isRibbon = !isCompanion && theme === 'ribbon_bookmark';
   const isPhrase = currentWord.itemType !== 'word';
 
   const progressPct = Math.min(
@@ -344,9 +382,13 @@ export const VocabOverlayApp: React.FC = () => {
           : 'bg-indigo-400/18 text-indigo-200';
 
   const textPrimary = isLight ? 'text-slate-900' : 'text-slate-50';
-  const textIpa = isLight ? 'text-sky-700' : 'text-sky-300';
-  const textMeaning = isLight ? 'text-emerald-700' : 'text-emerald-300';
-  const textSecondary = isLight ? 'text-slate-700' : 'text-slate-300';
+  const textIpa = isLight ? 'text-sky-700' : isStudioArt ? themeMeta.ipaClass : 'text-sky-300';
+  const textMeaning = isLight
+    ? 'text-emerald-700'
+    : isStudioArt
+      ? themeMeta.meaningClass
+      : 'text-emerald-300';
+  const textSecondary = isLight ? 'text-slate-700' : 'text-slate-200/90';
   const textMuted = isLight ? 'text-slate-500' : 'text-slate-400';
 
   const ukHasNativeVoice =
@@ -366,8 +408,730 @@ export const VocabOverlayApp: React.FC = () => {
     }
   };
 
+  const handlePickQuickTheme = async (nextTheme: FrameTheme) => {
+    try {
+      await setFrameTheme(nextTheme);
+    } catch (err) {
+      console.error('Failed to switch frame theme:', err);
+    }
+  };
+
   // =========================================================================
-  // IN-PLACE ACTIVE RECALL / TRẮC NGHIỆM MODE (clean frosted glass, zero clutter!)
+  // DEDICATED COMPANION PANEL LAYOUT (1/2 Left Laptop Screen — Spacious & Always-Clickable!)
+  // =========================================================================
+  if (isCompanion) {
+    const regionLabel =
+      settings.vocabOverlay.region === 'left_half'
+        ? '1/2 Trái'
+        : settings.vocabOverlay.region === 'right_half'
+          ? '1/2 Phải'
+          : 'Toàn màn';
+    const filteredThemes =
+      themeCat === 'all'
+        ? THEME_CATALOG
+        : THEME_CATALOG.filter((t) => t.category === themeCat);
+    const companionQuizMood =
+      isQuizActive && feedback === 'correct'
+        ? 'happy'
+        : isQuizActive && feedback === 'wrong'
+          ? 'retry'
+          : isQuizActive
+            ? 'curious'
+            : 'idle';
+
+    const renderCompanionTopBar = () => (
+      <div className="relative z-20 flex items-center justify-between gap-2 px-4 pt-3.5 pb-1.5">
+        {/* Top-Left subtle status pill (never obscures center chibi!) */}
+        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#090d1a]/62 backdrop-blur-md border border-white/14 shadow-lg">
+          <span className={`w-2 h-2 rounded-full ${statusDotColor} shadow-sm`} />
+          <span className="text-[11px] font-semibold tracking-wide text-slate-100">
+            IELTS FLOW
+          </span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/10 text-slate-200 font-medium">
+            {regionLabel}
+          </span>
+        </div>
+
+        {/* Top-Right direct-click utility bar */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={preventFocusMouseDown}
+            onClick={() => {
+              setThemeDrawerOpen((prev) => {
+                const next = !prev;
+                if (next) setThemeCat(themeMeta.category);
+                return next;
+              });
+            }}
+            title="Đổi mẫu khung Studio (20 mẫu)"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-medium backdrop-blur-md border transition-all cursor-pointer shadow-md ${
+              themeDrawerOpen
+                ? 'bg-indigo-500/80 border-indigo-300/70 text-white'
+                : 'bg-[#090d1a]/62 hover:bg-[#090d1a]/82 border-white/14 text-slate-100'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5" />
+            <span>Khung</span>
+          </button>
+
+          {!isQuizActive && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onMouseDown={preventFocusMouseDown}
+              onClick={() => {
+                setThemeDrawerOpen(false);
+                void triggerReviewNow();
+              }}
+              title="Kiểm tra trắc nghiệm ngay"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#090d1a]/62 hover:bg-amber-500/35 border border-white/14 hover:border-amber-300/50 text-amber-200 text-[11px] font-medium backdrop-blur-md transition-all cursor-pointer shadow-md"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Quiz</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={preventFocusMouseDown}
+            onClick={() => void openControlCenter('studio')}
+            title="Mở Control Center & Studio"
+            className="p-1.5 rounded-full bg-[#090d1a]/62 hover:bg-[#090d1a]/82 border border-white/14 text-slate-200 hover:text-white backdrop-blur-md transition-colors cursor-pointer shadow-md"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={preventFocusMouseDown}
+            onClick={() => void temporaryHideOverlays(null)}
+            title="Ẩn / Hiện nhanh (Alt+2)"
+            className="p-1.5 rounded-full bg-[#090d1a]/62 hover:bg-[#090d1a]/82 border border-white/14 text-slate-200 hover:text-white backdrop-blur-md transition-colors cursor-pointer shadow-md"
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+
+    // Always push the learning/quiz card cleanly to the bottom on all 12 artwork themes (no floating void!),
+    // while keeping a compact min-h-[68px] floor so 150% DPI laptops never clip!
+    const heroSpacerClass = themeDrawerOpen
+      ? 'h-2 shrink-0'
+      : isStudioArt
+        ? 'flex-1 min-h-[68px]'
+        : 'flex-1 min-h-[16px]';
+
+    return (
+      <FrameChrome
+        label="vocab-overlay"
+        theme={theme}
+        colorScheme={settings.colorScheme}
+        displayLayout="companion_panel"
+        alwaysInteractive={settings.alwaysInteractive}
+        opacity={settings.opacity}
+        borderOpacity={settings.borderOpacity}
+        interactive={interactiveMode}
+        positionLocked={settings.vocabOverlay.positionLocked}
+        mascotMood={companionQuizMood}
+        hideTooltip="Ẩn / Hiện (Alt+2)"
+        onQuickHide={() =>
+          isQuizActive ? void snoozeReview() : void temporaryHideOverlays(null)
+        }
+        progressPct={progressPct}
+      >
+        <div className="flex flex-col h-full w-full min-h-0">
+          {renderCompanionTopBar()}
+
+          {/* Breathing window showcasing the hand-painted Chibi / Studio art unobstructed! */}
+          <div className={heroSpacerClass} />
+
+          {/* INLINE QUICK THEME GALLERY DRAWER (1-click switching directly on laptop monitor!) */}
+          {themeDrawerOpen ? (
+            <div className="mx-4 mb-4 flex-1 min-h-0 rounded-[24px] bg-[#0a0e1b]/92 backdrop-blur-xl border border-white/14 p-4 shadow-2xl flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[14px] font-semibold text-white">
+                    Bộ sưu tập 20 mẫu khung Studio
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Bấm trực tiếp để đổi khung ngay trên màn hình này
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onMouseDown={preventFocusMouseDown}
+                  onClick={() => setThemeDrawerOpen(false)}
+                  className="p-1.5 rounded-xl bg-white/8 hover:bg-white/16 text-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Category pills */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { id: 'all', label: 'Tất cả (20)' },
+                    { id: 'chibi_studio', label: '🦊 Chibi (4)' },
+                    { id: 'art_atmosphere', label: '🎨 Nghệ thuật (8)' },
+                    { id: 'minimal_hud', label: '✨ Tối giản (8)' },
+                  ] as Array<{ id: 'all' | ThemeCategory; label: string }>
+                ).map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => setThemeCat(cat.id)}
+                    className={`px-3 py-1.5 rounded-xl text-[11.5px] font-medium transition-all cursor-pointer ${
+                      themeCat === cat.id
+                        ? 'bg-indigo-500/35 border border-indigo-300/60 text-white'
+                        : 'bg-white/[0.05] border border-white/[0.08] text-slate-300 hover:bg-white/[0.1]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Visual 2-column / 4-column thumbnail grid */}
+              <div className="grid grid-cols-2 gap-2.5 overflow-y-auto pr-1 flex-1 min-h-0">
+                {filteredThemes.map((t) => {
+                  const selected = t.id === theme;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      tabIndex={-1}
+                      onMouseDown={preventFocusMouseDown}
+                      onClick={() => void handlePickQuickTheme(t.id)}
+                      className={`group relative rounded-2xl overflow-hidden text-left border transition-all cursor-pointer min-h-[112px] flex flex-col justify-end p-2.5 ${
+                        selected
+                          ? 'border-indigo-300 ring-2 ring-indigo-400/50 shadow-lg'
+                          : 'border-white/12 hover:border-white/30'
+                      }`}
+                      style={{
+                        backgroundColor: '#111626',
+                      }}
+                    >
+                      {t.artwork ? (
+                        <img
+                          src={t.artwork}
+                          alt={t.name}
+                          draggable={false}
+                          className="absolute inset-0 w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div
+                          className="absolute inset-0"
+                          style={{
+                            background: `radial-gradient(circle at 25% 20%, ${t.accentSoft}, transparent 60%), linear-gradient(155deg, #161c30 0%, #0b0f1c 100%)`,
+                          }}
+                        />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#080c18]/92 via-[#080c18]/45 to-transparent" />
+                      {selected && (
+                        <span className="absolute top-2 right-2 z-10 w-5 h-5 rounded-full bg-indigo-500 text-white flex items-center justify-center shadow">
+                          <Check className="w-3 h-3" />
+                        </span>
+                      )}
+                      <div className="relative z-10">
+                        <div className="text-[12px] font-semibold text-white leading-tight truncate">
+                          {t.name}
+                        </div>
+                        <div className="text-[10px] text-slate-300/90 truncate mt-0.5">
+                          {t.tag}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : isQuizActive && activeQuestion ? (
+            /* ============================================================
+               COMPANION IN-PLACE ACTIVE RECALL QUIZ (Spacious & Clickable!)
+               ============================================================ */
+            (() => {
+              const q = activeQuestion;
+              const audioHidesAnswer =
+                feedback === null &&
+                (q.questionType === 'vi_to_en' ||
+                  q.questionType === 'sentence_cloze' ||
+                  q.questionType === 'collocation_match');
+              return (
+                <div
+                  className={`animate-card-reveal mx-4 mb-4 rounded-[24px] bg-[#0a0f1e]/82 backdrop-blur-xl border border-white/14 p-5 shadow-2xl flex flex-col gap-3.5 overflow-y-auto ${
+                    !isStudioArt ? 'my-auto' : ''
+                  }`}
+                >
+                  {/* Quiz Header */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[11px] font-semibold uppercase tracking-[0.1em] px-2.5 py-1 rounded-full border border-white/12"
+                      style={{
+                        backgroundColor: themeMeta.accentSoft,
+                        color: themeMeta.accentHex,
+                      }}
+                    >
+                      ⚡ {q.questionTypeLabel}
+                    </span>
+
+                    <div className="flex items-center gap-1.5">
+                      {!audioHidesAnswer && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          onMouseDown={preventFocusMouseDown}
+                          onClick={() => void handlePlayAudio('uk', q.lemma)}
+                          title="Nghe phát âm (Alt+R)"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] text-sky-200 text-[11.5px] font-medium cursor-pointer"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>Nghe</span>
+                        </button>
+                      )}
+
+                      {q.hintText && q.questionType !== 'self_recall' && !showHint && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          disabled={feedback !== null}
+                          onMouseDown={preventFocusMouseDown}
+                          onClick={() => setShowHint(true)}
+                          title="Gợi ý (Alt+H)"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-[11.5px] font-medium cursor-pointer"
+                        >
+                          <Lightbulb className="w-3.5 h-3.5" />
+                          <span>Gợi ý</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        disabled={feedback !== null}
+                        onMouseDown={preventFocusMouseDown}
+                        onClick={() => void snoozeReview()}
+                        title="Hoãn câu hỏi (không tính sai)"
+                        className="px-2.5 py-1 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] text-slate-300 text-[11.5px] font-medium cursor-pointer"
+                      >
+                        Hoãn
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quiz Prompt */}
+                  <div>
+                    <div className="text-[19px] font-semibold leading-snug text-white">
+                      {q.prompt}
+                    </div>
+                    {(q.promptSub || (showHint && q.hintText)) && (
+                      <div className="text-[13px] text-slate-300 mt-1">
+                        {showHint && q.hintText ? `💡 Gợi ý: ${q.hintText}` : q.promptSub}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Interactive Quiz Body */}
+                  {q.questionType === 'self_recall' ? (
+                    !flipped ? (
+                      <div className="flex flex-col gap-3">
+                        <div className="px-4 py-3 rounded-2xl bg-white/[0.05] border border-white/[0.08] text-[13px] text-slate-300">
+                          Hãy tự nhẩm nghĩa tiếng Việt và cách đặt câu IELTS trước khi lật đáp án.
+                        </div>
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          onMouseDown={preventFocusMouseDown}
+                          onClick={() => setFlipped(true)}
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-300/40 text-white text-[14px] font-semibold cursor-pointer transition-all"
+                        >
+                          <Eye className="w-4 h-4" />
+                          <span>Lật đáp án (Alt+H)</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        <div className="px-4 py-3 rounded-2xl bg-white/[0.06] border border-white/[0.1]">
+                          <div className={`text-[17px] font-semibold ${textMeaning}`}>
+                            {q.meaningVi}
+                          </div>
+                          {q.exampleEn && (
+                            <div className="text-[13px] italic text-slate-300 mt-1">
+                              {q.exampleEn}
+                            </div>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-4 gap-2">
+                          {SELF_RECALL_RATINGS.map((r) => (
+                            <button
+                              key={r.rating}
+                              type="button"
+                              tabIndex={-1}
+                              disabled={feedback !== null}
+                              onMouseDown={preventFocusMouseDown}
+                              onClick={() => handleSelfRecallRate(r.rating)}
+                              className="flex flex-col items-center py-2.5 px-2 rounded-2xl bg-white/[0.08] hover:bg-indigo-500/30 border border-white/10 text-white text-[12.5px] font-semibold cursor-pointer transition-all"
+                            >
+                              <span>
+                                {r.key} · {r.label}
+                              </span>
+                              <span className="text-[10.5px] text-slate-400 mt-0.5">
+                                {r.hint}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  ) : q.questionType === 'typing_recall' ? (
+                    <form onSubmit={handleSubmitTyping} className="flex flex-col gap-2.5">
+                      {q.maskedHint && (
+                        <div className={`font-mono-num text-[13px] ${textIpa}`}>
+                          {q.maskedHint}
+                        </div>
+                      )}
+                      {!typingFocusActive ? (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          disabled={feedback !== null}
+                          onMouseDown={preventFocusMouseDown}
+                          onClick={() => void enterReviewTypingFocus()}
+                          className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl border border-dashed border-sky-400/50 bg-sky-500/12 hover:bg-sky-500/22 text-sky-100 text-[13.5px] font-medium cursor-pointer"
+                        >
+                          <Keyboard className="w-4 h-4" />
+                          <span>Bấm vào đây hoặc nhấn Alt+T để gõ đáp án...</span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <input
+                            ref={inputRef}
+                            type="text"
+                            value={typedText}
+                            disabled={feedback !== null}
+                            onChange={(e) => setTypedText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                void exitReviewTypingFocus();
+                              }
+                            }}
+                            placeholder="Gõ từ tiếng Anh rồi nhấn Enter..."
+                            className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#070b15] border border-sky-400/70 text-[14px] text-white outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={feedback !== null || !typedText.trim()}
+                            className="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-[13px] font-semibold cursor-pointer"
+                          >
+                            Gửi
+                          </button>
+                        </div>
+                      )}
+                    </form>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {q.options.map((opt) => {
+                        const isPicked = selectedIndex === opt.index;
+                        let optCls =
+                          'bg-white/[0.08] hover:bg-indigo-500/28 border-white/10 hover:border-indigo-300/45 text-slate-100';
+                        if (feedback !== null) {
+                          if (opt.isCorrect) {
+                            optCls =
+                              'bg-emerald-500/28 border-emerald-400/70 text-emerald-100';
+                          } else if (isPicked) {
+                            optCls = 'bg-rose-500/28 border-rose-400/70 text-rose-100';
+                          } else {
+                            optCls = 'bg-white/[0.03] border-white/5 text-slate-500 opacity-50';
+                          }
+                        }
+                        const keyLabel = OPTION_KEYS[opt.index] ?? String(opt.index + 1);
+                        return (
+                          <button
+                            key={opt.index}
+                            type="button"
+                            tabIndex={-1}
+                            onMouseDown={preventFocusMouseDown}
+                            onClick={() => handleSelectOption(opt)}
+                            className={`flex items-center gap-3 px-4 py-3 rounded-2xl border text-left text-[14px] font-medium transition-all cursor-pointer ${optCls}`}
+                          >
+                            <span className="font-mono-num text-[12px] w-6 h-6 rounded-lg bg-white/12 text-sky-300 flex items-center justify-center shrink-0">
+                              {keyLabel}
+                            </span>
+                            <span className="leading-snug">
+                              {formatOptionLabel(opt.label, q.questionType)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Feedback / Footer */}
+                  <div className="min-h-[20px] flex items-center justify-between text-[12px] pt-1 border-t border-white/[0.08]">
+                    {feedback === 'correct' ? (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>{feedbackText}</span>
+                      </span>
+                    ) : feedback === 'wrong' ? (
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-rose-300">
+                        <XCircle className="w-4 h-4 shrink-0" />
+                        <span>{feedbackText}</span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">
+                        Bấm trực tiếp bằng chuột hoặc phím tắt Alt+A/B/C · Alt+S hoãn
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            /* ============================================================
+               COMPANION SPACIOUS VOCABULARY CARD (Always-Clickable Study Desk!)
+               ============================================================ */
+            <div
+              key={`${currentWord.id}-${theme}`}
+              className={`animate-card-reveal mx-4 mb-4 rounded-[24px] bg-[#0a0f1d]/76 backdrop-blur-xl border border-white/13 p-5 shadow-2xl flex flex-col gap-3.5 overflow-y-auto ${
+                !isStudioArt ? 'my-auto' : ''
+              }`}
+            >
+              {/* Row 1: Meta pills + Direct-click UK / US / Favorite */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-white/10"
+                    style={{
+                      backgroundColor: themeMeta.accentSoft,
+                      color: themeMeta.accentHex,
+                    }}
+                  >
+                    {formatItemBadge(currentWord.itemType, currentWord.pos)}
+                  </span>
+                  {currentWord.cefrRef && (
+                    <span className="font-mono-num text-[11px] px-2 py-0.5 rounded-full bg-white/[0.08] text-slate-200 font-medium">
+                      {currentWord.cefrRef}
+                    </span>
+                  )}
+                  {currentWord.topic && (
+                    <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white/[0.06] text-slate-300">
+                      {currentWord.topic}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => void handlePlayAudio('uk')}
+                    title={
+                      ukHasNativeVoice
+                        ? 'Phát âm Anh-Anh (UK offline)'
+                        : 'Phát âm UK (tạm dùng giọng US offline)'
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/[0.09] hover:bg-sky-500/25 border border-white/10 text-sky-200 text-[11.5px] font-medium transition-colors cursor-pointer"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>UK</span>
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => void handlePlayAudio('us')}
+                    title="Phát âm Anh-Mỹ (US offline)"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/[0.09] hover:bg-indigo-500/25 border border-white/10 text-indigo-200 text-[11.5px] font-medium transition-colors cursor-pointer"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>US</span>
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={currentWord.id <= 0}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => void vocabToggleFavorite(currentWord.id)}
+                    title={currentWord.isFavorite ? 'Bỏ yêu thích' : 'Lưu vào Yêu thích'}
+                    className="p-1.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] border border-white/10 transition-colors cursor-pointer"
+                  >
+                    <Star
+                      className={`w-4 h-4 ${
+                        currentWord.isFavorite
+                          ? 'fill-amber-400 text-amber-400'
+                          : 'text-slate-300'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 2: Hero Headword & Oxford IPA */}
+              <div>
+                <h1
+                  className={`font-bold tracking-[-0.025em] leading-[1.15] text-white break-words ${
+                    currentWord.lemma.length > 26
+                      ? 'text-[23px]'
+                      : currentWord.lemma.length > 16
+                        ? 'text-[27px]'
+                        : 'text-[32px]'
+                  }`}
+                >
+                  {currentWord.lemma}
+                </h1>
+                {currentWord.ipaUk && (
+                  <div className={`font-ipa text-[15.5px] tracking-[0.01em] mt-1 ${textIpa}`}>
+                    {currentWord.ipaUk}
+                  </div>
+                )}
+              </div>
+
+              {/* Row 3: Crystal-clear Vietnamese Meaning */}
+              <div className={`text-[19px] font-semibold leading-snug ${textMeaning}`}>
+                {currentWord.meaningVi}
+              </div>
+
+              {/* Row 4: IELTS Example Quote + Collocation Chip + Optional Audio Notice */}
+              {(audioNote || currentWord.exampleEn || currentWord.collocation) && (
+                <div className="rounded-2xl bg-white/[0.05] border border-white/[0.08] px-4 py-3 flex flex-col gap-2">
+                  {currentWord.exampleEn && (
+                    <p className="text-[13.5px] italic leading-relaxed text-slate-200/95">
+                      “{currentWord.exampleEn}”
+                    </p>
+                  )}
+                  {audioNote && (
+                    <div className="text-[11.5px] text-amber-200 bg-amber-500/12 border border-amber-400/25 rounded-lg px-2.5 py-1">
+                      🔊 {audioNote}
+                    </div>
+                  )}
+                  {currentWord.collocation && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-[11.5px] px-2.5 py-0.5 rounded-full bg-white/[0.08] text-slate-200">
+                        <Sparkles
+                          className="w-3 h-3 shrink-0"
+                          style={{ color: themeMeta.accentHex }}
+                        />
+                        <span>Collocation: {currentWord.collocation}</span>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Row 5: Direct-Click Action Controls (always clickable on left laptop screen!) */}
+              <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => void vocabNavigate(-1)}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-slate-100 text-[12.5px] font-medium transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Trước</span>
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => void vocabNavigate(1)}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 text-slate-100 text-[12.5px] font-medium transition-colors cursor-pointer"
+                  >
+                    <span>Tiếp theo</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={currentWord.id <= 0}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => {
+                      if (currentWord.id > 0) void vocabMarkStatus(currentWord.id, 'known');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-[12.5px] font-semibold transition-all cursor-pointer disabled:opacity-40 ${
+                      isMarkedKnown
+                        ? 'bg-emerald-500/28 border-emerald-400/60 text-emerald-200'
+                        : 'bg-white/[0.08] hover:bg-emerald-500/20 border-white/10 text-slate-100'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Đã biết</span>
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    disabled={currentWord.id <= 0}
+                    onMouseDown={preventFocusMouseDown}
+                    onClick={() => {
+                      if (currentWord.id > 0) void vocabMarkStatus(currentWord.id, 'learning');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-[12.5px] font-semibold transition-all cursor-pointer disabled:opacity-40 ${
+                      isLearningState
+                        ? 'bg-amber-500/28 border-amber-400/60 text-amber-200'
+                        : 'bg-white/[0.08] hover:bg-amber-500/20 border-white/10 text-slate-100'
+                    }`}
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    <span>Chưa rõ</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 6: Sleek Daily Progress & Live Study Stats */}
+              <div className="flex flex-col gap-1.5 pt-1.5 border-t border-white/[0.08]">
+                <div className="h-[4px] w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${progressPct}%`,
+                      background: `linear-gradient(90deg, ${themeMeta.accentHex}, #818cf8)`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>
+                    Hôm nay:{' '}
+                    <strong className="font-mono-num text-slate-100">
+                      {dailyProgressCount}/{dailyProgressTarget}
+                    </strong>{' '}
+                    từ mới
+                  </span>
+                  <span>
+                    Ôn tập:{' '}
+                    <strong className="font-mono-num text-amber-300">
+                      {learningSummary.dueReviewsCount}
+                    </strong>{' '}
+                    · Thành thạo:{' '}
+                    <strong className="font-mono-num text-emerald-300">
+                      {learningSummary.masteredTotal}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </FrameChrome>
+    );
+  }
+
+  // =========================================================================
+  // IN-PLACE ACTIVE RECALL / TRẮC NGHIỆM MODE (Compact Widget Mode)
   // =========================================================================
   if (isQuizActive && activeQuestion) {
     const q = activeQuestion;
@@ -419,7 +1183,7 @@ export const VocabOverlayApp: React.FC = () => {
           >
             {keyLabel}
           </span>
-          <span className="truncate">{opt.label}</span>
+          <span className="truncate">{formatOptionLabel(opt.label, q.questionType)}</span>
         </button>
       );
     };
@@ -440,6 +1204,8 @@ export const VocabOverlayApp: React.FC = () => {
         label="vocab-overlay"
         theme={theme}
         colorScheme={settings.colorScheme}
+        displayLayout={settings.displayLayout}
+        alwaysInteractive={settings.alwaysInteractive}
         opacity={Math.max(settings.opacity, 0.9)}
         borderOpacity={settings.borderOpacity}
         interactive={interactiveMode}
@@ -457,18 +1223,25 @@ export const VocabOverlayApp: React.FC = () => {
               {q.questionTypeLabel}
             </span>
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                tabIndex={-1}
-                onMouseDown={preventFocusMouseDown}
-                onClick={() => void handlePlayAudio('uk', q.lemma)}
-                title="Nghe phát âm (Alt+R)"
-                className={`p-1 rounded-full transition-colors cursor-pointer ${
-                  isLight ? 'hover:bg-slate-900/10 text-sky-700' : 'hover:bg-white/10 text-sky-300'
-                }`}
-              >
-                <Volume2 className="w-3 h-3" />
-              </button>
+              {!(
+                feedback === null &&
+                (q.questionType === 'vi_to_en' ||
+                  q.questionType === 'sentence_cloze' ||
+                  q.questionType === 'collocation_match')
+              ) && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onMouseDown={preventFocusMouseDown}
+                  onClick={() => void handlePlayAudio('uk', q.lemma)}
+                  title="Nghe phát âm (Alt+R)"
+                  className={`p-1 rounded-full transition-colors cursor-pointer ${
+                    isLight ? 'hover:bg-slate-900/10 text-sky-700' : 'hover:bg-white/10 text-sky-300'
+                  }`}
+                >
+                  <Volume2 className="w-3 h-3" />
+                </button>
+              )}
               {q.hintText && q.questionType !== 'self_recall' && !showHint && (
                 <button
                   type="button"
@@ -661,6 +1434,8 @@ export const VocabOverlayApp: React.FC = () => {
       label="vocab-overlay"
       theme={theme}
       colorScheme={settings.colorScheme}
+      displayLayout={settings.displayLayout}
+      alwaysInteractive={settings.alwaysInteractive}
       opacity={settings.opacity}
       borderOpacity={settings.borderOpacity}
       interactive={interactiveMode}
@@ -718,7 +1493,7 @@ export const VocabOverlayApp: React.FC = () => {
             )}
             {mode === 'micro' ? (
               <span className={`w-2 h-2 rounded-full ${statusDotColor}`} title={currentWord.status} />
-            ) : interactiveMode ? (
+            ) : showDirectControls ? (
               <>
                 <button
                   type="button"
@@ -832,9 +1607,9 @@ export const VocabOverlayApp: React.FC = () => {
             </div>
           )}
 
-        {/* Footer: Interactive Controls (only in Alt+1) + Quiet Progress Hairline */}
+        {/* Footer: Interactive Controls (in Alt+1 OR Always-Interactive) + Quiet Progress Hairline */}
         <div className="pt-1 flex flex-col gap-1 w-full">
-          {interactiveMode && mode !== 'micro' && (
+          {showDirectControls && mode !== 'micro' && (
             <div
               className={`flex items-center justify-between gap-1 pt-1 border-t text-[10.5px] ${
                 isLight ? 'border-slate-900/10' : 'border-white/[0.08]'

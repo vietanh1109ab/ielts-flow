@@ -11,6 +11,8 @@ import type {
   LearningModeConfig,
   LibrarySearchQuery,
   LibrarySearchResponse,
+  MonitorInfoDto,
+  OnboardingSetupPayload,
   OverviewDashboardDto,
   PiperInstallProgress,
   PlacementAnswerRecord,
@@ -207,6 +209,16 @@ export async function submitReviewPreviewAnswer(
 
 export async function openControlCenter(initialTab?: string): Promise<void> {
   return invoke<void>('open_control_center', { initialTab: initialTab ?? null });
+}
+
+export async function listMonitors(): Promise<MonitorInfoDto[]> {
+  return invoke<MonitorInfoDto[]>('list_monitors_cmd');
+}
+
+export async function completeOnboarding(
+  setup: OnboardingSetupPayload,
+): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('complete_onboarding_cmd', { setup });
 }
 
 export async function subscribeControlCenterNav(

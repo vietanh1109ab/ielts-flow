@@ -36,9 +36,11 @@ use crate::learning::question_engine::{
 };
 use crate::learning::scheduler::{epoch_to_ymd, load_word_card_by_id, record_active_review};
 use crate::overlay::config::{
-    AnchorCorner, AppSettings, ColorScheme, FrameTheme, UiSyncPayload, VocabDisplayMode,
+    AnchorCorner, AppSettings, ColorScheme, DisplayLayout, FrameTheme, ScreenRegion,
+    UiSyncPayload, VocabDisplayMode,
 };
 use crate::overlay::geometry::clamp_logical_size;
+use crate::windows_native::monitors::{list_monitor_dtos, MonitorInfoDto};
 
 pub const CONTROL_CENTER_WINDOW_LABEL: &str = "control-center";
 pub const CONTROL_CENTER_NAV_EVENT: &str = "ieltsflow://cc-navigate";
@@ -101,6 +103,74 @@ pub fn open_control_center_window(app: &AppHandle, initial_tab: Option<String>) 
 #[tauri::command]
 pub fn open_control_center(app: AppHandle, initial_tab: Option<String>) {
     open_control_center_window(&app, initial_tab);
+}
+
+#[tauri::command]
+pub fn list_monitors_cmd() -> Vec<MonitorInfoDto> {
+    list_monitor_dtos()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnboardingSetupPayload {
+    pub monitor_id: Option<String>,
+    pub region: ScreenRegion,
+    pub display_layout: DisplayLayout,
+    pub always_interactive: bool,
+    pub theme: FrameTheme,
+    pub color_scheme: ColorScheme,
+    pub vocab_mode: VocabDisplayMode,
+    pub learning_mode: Option<LearningModeConfig>,
+    pub close_wizard: Option<bool>,
+}
+
+#[tauri::command]
+pub fn complete_onboarding_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    setup: OnboardingSetupPayload,
+) -> Result<UiSyncPayload, String> {
+    {
+        let mut s = state.settings.lock().expect("settings lock");
+        s.vocab_overlay.monitor_id = setup.monitor_id.clone();
+        s.vocab_overlay.region = setup.region;
+        s.review_overlay.monitor_id = setup.monitor_id;
+        s.review_overlay.region = setup.region;
+        s.vocab_overlay.anchor = AnchorCorner::TopLeft;
+        s.vocab_overlay.offset_x = 18.0;
+        s.vocab_overlay.offset_y = 18.0;
+        s.vocab_overlay.visible = true;
+        s.display_layout = setup.display_layout;
+        s.always_interactive = setup.always_interactive;
+        s.theme = setup.theme;
+        s.color_scheme = setup.color_scheme;
+        s.vocab_mode = setup.vocab_mode;
+        let (vw, vh) = setup.vocab_mode.recommended_logical_size(setup.theme);
+        s.vocab_overlay.width = vw;
+        s.vocab_overlay.height = vh;
+        let (rw, rh) = setup.theme.recommended_review_size();
+        s.review_overlay.width = rw;
+        s.review_overlay.height = rh;
+        if let Some(lm) = setup.learning_mode {
+            s.learning_mode = lm;
+        }
+        s.onboarding_completed_v2 = true;
+    }
+
+    persist_current_settings(&state)?;
+    refresh_word_for_active_mode(&state);
+    let payload = sync_windows_and_broadcast(&app);
+
+    if setup.close_wizard.unwrap_or(true) {
+        let app_for_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(win) = app_for_main.get_webview_window(CONTROL_CENTER_WINDOW_LABEL) {
+                let _ = win.destroy();
+            }
+        });
+    }
+
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -392,6 +462,10 @@ pub struct StudioSettingsPatch {
     pub vocab_visible: Option<bool>,
     pub vocab_locked: Option<bool>,
     pub vocab_anchor: Option<AnchorCorner>,
+    pub vocab_monitor_id: Option<String>,
+    pub vocab_region: Option<ScreenRegion>,
+    pub display_layout: Option<DisplayLayout>,
+    pub always_interactive: Option<bool>,
     pub vocab_width: Option<f64>,
     pub vocab_height: Option<f64>,
     pub review_locked: Option<bool>,
@@ -482,6 +556,21 @@ pub fn update_studio_settings_cmd(
         }
         if let Some(anc) = patch.vocab_anchor {
             s.vocab_overlay.anchor = anc;
+        }
+        if let Some(mid) = patch.vocab_monitor_id {
+            let next_id = if mid.trim().is_empty() { None } else { Some(mid) };
+            s.vocab_overlay.monitor_id = next_id.clone();
+            s.review_overlay.monitor_id = next_id;
+        }
+        if let Some(reg) = patch.vocab_region {
+            s.vocab_overlay.region = reg;
+            s.review_overlay.region = reg;
+        }
+        if let Some(lay) = patch.display_layout {
+            s.display_layout = lay;
+        }
+        if let Some(ai) = patch.always_interactive {
+            s.always_interactive = ai;
         }
         if let (Some(w), Some(h)) = (patch.vocab_width, patch.vocab_height) {
             let (cw, ch) = clamp_logical_size(w, h);

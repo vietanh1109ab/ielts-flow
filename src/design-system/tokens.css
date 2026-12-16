@@ -74,3 +74,27 @@ body,
 .animate-card-reveal {
   animation: cardReveal 180ms cubic-bezier(0.2, 0, 0, 1);
 }
+
+/* Sleek dark translucent scrollbar for Control Center & Theme Galleries */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}

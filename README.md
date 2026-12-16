@@ -8,14 +8,16 @@
 
 ## Tính năng chính
 
-### 1. Unified Top-Left Ambient Overlay (Học thụ động ⇄ Trắc nghiệm tại chỗ)
-- **1 khung duy nhất ở góc trên bên trái** (không tạo thêm cửa sổ thứ 2 góc dưới), luôn nổi trên cửa sổ thường (`WS_EX_TOPMOST`), **xuyên chuột (`WS_EX_TRANSPARENT`)** và **không bao giờ tự chiếm bàn phím (`WS_EX_NOACTIVATE`)**.
-- **Viền & nền ngoài trong suốt 100%** (`borderOpacity = 0%`), trong khi lòng thẻ dùng kính mờ mịn sắc nét (`93%` Dark / `96%` Light) giúp chữ luôn đọc rõ trong 1 giây ngay cả trên cửa sổ VS Code hay File Explorer dày đặc.
-- **8 phong cách khung độc đáo** (chọn ngay trong Overlay Studio hoặc System Tray):
-  - **Phi chữ nhật hiện đại:** *Chibi Fox Speech Bubble (mặc định, cáo tuyết 3 đuôi nguyên vẹn)*, *Chamfered Sci-Fi HUD*, *Frosted Cloud & Moon*, *Swallowtail Ribbon Bookmark*
-  - **Tối giản & Chibi cổ điển:** *Obsidian Glass*, *Chibi Owl Buddy*, *Dynamic Capsule*, *Cozy Chibi Cat*
-- **3 chế độ mật độ:** `Micro` (Từ + Nghĩa), `Compact` (Từ + IPA + Ví dụ), `Full` (Đầy đủ + Collocation + nút thao tác).
-- **`Alt+1` kéo thả & đổi kích thước mượt** (kéo di chuyển tự do, kéo góc dưới phải hoặc bấm `−`/`+`, bấm `⚡` mở nhanh bài kiểm tra); **`Alt+2` ẩn/hiện tức thì**.
+### 1. Thiết lập ban đầu thông minh & Hỗ trợ 2 màn hình (1/2 Màn phụ Laptop!)
+- **Initial Setup Wizard 3 bước** tự mở ở lần chạy đầu tiên (có thể mở lại bất cứ lúc nào từ System Tray hoặc Control Center):
+  - **Sơ đồ 2 màn hình thực tế trên Windows:** Tự nhận diện màn hình phụ đặt bên trái (ví dụ màn laptop bị màn hình chính che 1/2 bên phải) và gợi ý chế độ **Chỉ hiển thị 1/2 Bên Trái (`LeftHalf`)** + **Bảng học Companion** — hoàn toàn **0px vướng màn hình làm việc chính** và **0px lấn sang nửa bị che**!
+  - **Quyền thao tác chuột trực tiếp 24/7 (`alwaysInteractive`):** Di chuột sang màn phụ và bấm ngay nút phát âm UK/US, đổi từ, chọn đáp án A/B/C, hoặc đổi khung trực tiếp mà **không cần `Alt+1`**, vẫn giữ chặt `WS_EX_NOACTIVATE` nên **tuyệt đối không bao giờ cướp con trỏ gõ code trên màn chính**.
+  - **Safe Unplug Fallback:** Nếu rút màn hình phụ, app tự động thu gọn về Widget nhỏ trên màn chính (giữ nguyên cấu hình 2 màn hình trong SQLite để cắm lại là tự phục hồi Companion Panel).
+- **20 mẫu khung Studio & Chibi cao cấp** (đổi 1 chạm ngay trong ngăn kéo `🎨 Khung` hoặc Overlay Studio):
+  - **4 Chibi Studio minh họa sắc nét:** *Cáo Tuyết 9 Đuôi Studio*, *Shiba Cafe Học Giả*, *Mèo Sao Đêm Cozy*, *Cú Học Giả Midnight*
+  - **8 Nghệ thuật & Lo-Fi:** *Kyoto Hoa Anh Đào*, *Lo-Fi Đêm Mưa Tokyo*, *Cực Quang Bắc Cực*, *Neo-Tokyo Cyber Deck*, *Zen Matcha Trúc Xanh*, *Thư Viện Oxford Cổ Điển*, *Mây Hoàng Hôn Ghibli*, *Đại Dương Phát Quang*
+  - **8 Tối giản & Vector cổ điển:** *Obsidian Glass*, *Đám Mây & Trăng Khuyết*, *Chamfered HUD*, *Dynamic Capsule*, *Ribbon Bookmark*, *Cáo/Cú/Mèo Vector*
+- **Chế độ Widget nhỏ gọn** vẫn hỗ trợ đầy đủ `Micro / Compact / Full`, viền trong suốt 100%, `Alt+1` kéo thả/đổi cỡ và `Alt+2` ẩn/hiện nhanh.
 - Tự luân phiên thông minh theo tỉ lệ **45% từ đến hạn · 35% từ đang học · 20% từ mới** (chống bão hòa backlog, tôn trọng cooldown 15 phút, tự dừng khi máy idle hoặc Smart Hide).
 
 ### 2. Active Recall Quiz tại chỗ (Trắc nghiệm thông minh)
@@ -71,7 +73,7 @@
 ## Cài đặt & Sử dụng trên Windows 11
 
 ### Cách 1: Dùng bộ cài đặt Windows (Khuyên dùng)
-1. Chạy tệp cài đặt `IELTS Flow_1.0.0_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
+1. Chạy tệp cài đặt `IELTS Flow_1.2.0_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
 2. Cài đặt theo chế độ người dùng hiện tại (*Current User* — không yêu cầu quyền Administrator).
 3. Mở **IELTS Flow** từ Start Menu; biểu tượng nằm trên **System Tray** (khay hệ thống góc dưới phải).
 

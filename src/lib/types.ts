@@ -1,4 +1,18 @@
 export type FrameTheme =
+  // 12 High-Craft Studio Artwork & Chibi Themes (v1.2.0)
+  | 'spirit_fox_studio'
+  | 'shiba_cafe'
+  | 'starlight_cat'
+  | 'scholar_owl_studio'
+  | 'sakura_night'
+  | 'lofi_study'
+  | 'aurora_nordic'
+  | 'cyber_deck'
+  | 'matcha_zen'
+  | 'oxford_academia'
+  | 'twilight_cloud'
+  | 'ocean_abyss'
+  // 8 Classic Minimal & Vector Themes
   | 'obsidian_glass'
   | 'chibi_owl'
   | 'dynamic_capsule'
@@ -7,6 +21,35 @@ export type FrameTheme =
   | 'chamfer_hud'
   | 'frosted_cloud'
   | 'ribbon_bookmark';
+
+export type ScreenRegion = 'full' | 'left_half' | 'right_half';
+
+export type DisplayLayout = 'widget' | 'companion_panel';
+
+export interface MonitorInfoDto {
+  id: string;
+  friendlyName: string;
+  positionLabel: string;
+  isPrimary: boolean;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  recommendedLeftHalf: boolean;
+}
+
+export interface OnboardingSetupPayload {
+  monitorId: string | null;
+  region: ScreenRegion;
+  displayLayout: DisplayLayout;
+  alwaysInteractive: boolean;
+  theme: FrameTheme;
+  colorScheme: ColorScheme;
+  vocabMode: VocabDisplayMode;
+  learningMode?: LearningModeConfig;
+  closeWizard?: boolean;
+}
 
 export type ColorScheme = 'dark' | 'light';
 
@@ -63,6 +106,7 @@ export interface LearningModeConfig {
 
 export interface OverlayPlacement {
   monitorId: string | null;
+  region: ScreenRegion;
   anchor: AnchorCorner;
   offsetX: number;
   offsetY: number;
@@ -99,6 +143,9 @@ export interface AppSettings {
   excludedProcesses: string[];
   aiConfig: AiConfig;
   placementCompleted: boolean;
+  displayLayout: DisplayLayout;
+  alwaysInteractive: boolean;
+  onboardingCompletedV2: boolean;
   learningMode: LearningModeConfig;
   vocabOverlay: OverlayPlacement;
   reviewOverlay: OverlayPlacement;
@@ -311,6 +358,10 @@ export interface StudioSettingsPatch {
   vocabVisible?: boolean;
   vocabLocked?: boolean;
   vocabAnchor?: AnchorCorner;
+  vocabMonitorId?: string;
+  vocabRegion?: ScreenRegion;
+  displayLayout?: DisplayLayout;
+  alwaysInteractive?: boolean;
   vocabWidth?: number;
   vocabHeight?: number;
   reviewLocked?: boolean;
