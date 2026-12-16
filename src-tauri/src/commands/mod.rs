@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::ai::has_api_key_secure;
 use crate::audio::{Accent, AudioPlayResponse, AudioService};
@@ -41,9 +41,8 @@ use crate::overlay::state::OverlayRuntimeState;
 use crate::tray::sync_tray_checkmarks;
 use crate::windows_native::monitors::{enumerate_monitors, monitor_id_for_point};
 use crate::windows_native::overlay_style::{
-    apply_overlay_window_styles, apply_physical_rect, clear_typing_focus_flag,
-    enter_opt_in_typing_focus, exit_opt_in_typing_focus, hide_overlay, set_click_through,
-    show_without_focus,
+    apply_physical_rect, clear_typing_focus_flag, enter_opt_in_typing_focus,
+    exit_opt_in_typing_focus, hide_overlay, set_click_through, show_without_focus,
 };
 
 pub const STATE_SYNC_EVENT: &str = "ieltsflow://state-sync";
@@ -191,7 +190,6 @@ struct SyncSnapshot {
     review_feedback_pending: bool,
     active_review_type: Option<QuestionType>,
     smart_hide_vocab: bool,
-    smart_hide_review: bool,
 }
 
 pub fn build_sync_payload(managed: &ManagedAppState) -> UiSyncPayload {
@@ -278,6 +276,7 @@ fn build_sync_snapshot(managed: &ManagedAppState) -> SyncSnapshot {
             smart_hide_active: runtime.smart_hide_vocab || runtime.smart_hide_review,
             smart_hide_reason: runtime.smart_hide_reason.clone(),
             ai_key_configured: has_api_key_secure(),
+            review_active: runtime.review_visible,
             typing_focus_active: runtime.typing_focus_active,
             current_word,
             daily_progress_count,
@@ -290,7 +289,6 @@ fn build_sync_snapshot(managed: &ManagedAppState) -> SyncSnapshot {
         review_feedback_pending: runtime.review_feedback_pending,
         active_review_type,
         smart_hide_vocab: runtime.smart_hide_vocab,
-        smart_hide_review: runtime.smart_hide_review,
     }
 }
 
@@ -379,121 +377,77 @@ pub fn refresh_word_for_active_mode(managed: &ManagedAppState) {
 fn restore_typing_focus_on_main(app: &AppHandle, prev_hwnd: Option<isize>) {
     let app_for_main = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let win = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL);
+        // Unified single-overlay architecture: typing focus lives inside VOCAB_WINDOW_LABEL
+        let win = app_for_main.get_webview_window(VOCAB_WINDOW_LABEL);
         exit_opt_in_typing_focus(win.as_ref(), prev_hwnd);
     });
 }
 
-/// Computes target rects & broadcasts state, marshaling all Win32/WebView2 & scoped ephemeral
-/// hotkey operations onto the main GUI thread (`run_on_main_thread`).
+/// Computes target rect for the unified single overlay & broadcasts state, marshaling all
+/// Win32/WebView2 & scoped ephemeral hotkey operations onto the main GUI thread.
 pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
     let managed = app.state::<ManagedAppState>();
     let snap = build_sync_snapshot(&managed);
     let payload = snap.payload;
     let monitors = enumerate_monitors();
 
-    let vocab_rect = compute_clamped_rect(&payload.settings.vocab_overlay, &monitors);
-    let review_rect = compute_clamped_rect(&payload.settings.review_overlay, &monitors);
-    let vocab_visible =
-        payload.settings.vocab_overlay.visible && !payload.temporarily_hidden && !snap.smart_hide_vocab;
     let review_session_open = snap.review_visible;
-    let review_window_visible =
-        review_session_open && !payload.temporarily_hidden && !snap.smart_hide_review;
+    let review_visible_now =
+        review_session_open && !payload.temporarily_hidden && !snap.smart_hide_vocab;
+    let vocab_visible = (payload.settings.vocab_overlay.visible || review_session_open)
+        && !payload.temporarily_hidden
+        && !snap.smart_hide_vocab;
+
+    // While an in-place quiz is active inside the unified overlay, ensure comfortable min size
+    // without overwriting the user's preferred passive vocab size!
+    let mut effective_placement = payload.settings.vocab_overlay.clone();
+    if review_visible_now {
+        effective_placement.width = effective_placement.width.max(392.0);
+        effective_placement.height = effective_placement.height.max(276.0);
+    }
+    let vocab_rect = compute_clamped_rect(&effective_placement, &monitors);
+
     let interactive_mode = payload.interactive_mode;
     let typing_focus_active = payload.typing_focus_active;
-    let ephemeral_type = if review_window_visible && !typing_focus_active && !snap.review_feedback_pending
+    let ephemeral_type = if review_visible_now && !typing_focus_active && !snap.review_feedback_pending
     {
         snap.active_review_type
     } else {
         None
     };
-    let review_width = payload.settings.review_overlay.width;
-    let review_height = payload.settings.review_overlay.height;
     let tray_settings = payload.settings.clone();
     let payload_for_emit = payload.clone();
 
     let app_for_main = app.clone();
     let _ = app.run_on_main_thread(move || {
         sync_tray_checkmarks(&app_for_main, &tray_settings, interactive_mode);
-        // Sync Vocab Overlay (avoid redundant SetWindowPos/TrySuspend while already hidden!)
+
+        // Unified Single Overlay (Passive Vocab ⇄ Active Recall Quiz in-place!)
         if let Some(win) = app_for_main.get_webview_window(VOCAB_WINDOW_LABEL) {
-            let click_through = !interactive_mode;
+            // Click-through during passive vocab; clickable during Alt+1 edit mode OR in-place Quiz!
+            let click_through = !interactive_mode && !review_visible_now;
             if vocab_visible {
                 VOCAB_CURRENTLY_HIDDEN.store(false, Ordering::SeqCst);
                 let _ = apply_physical_rect(&win, vocab_rect);
-                let _ = set_click_through(&win, click_through);
-                let _ = show_without_focus(&win, click_through);
-            } else if !VOCAB_CURRENTLY_HIDDEN.swap(true, Ordering::SeqCst) {
-                let _ = hide_overlay(&win);
-            }
-        }
-
-        // Ephemeral Review Hotkeys: strictly scoped to active QuestionType, disabled when hidden/typing/feedback
-        sync_ephemeral_review_hotkeys(&app_for_main, ephemeral_type);
-
-        // Sync Review Overlay:
-        // - Visible when session is open and not suppressed by Smart/Temp Hide
-        // - Soft-hidden (`hide_overlay`) when session is open but temporarily suppressed by Smart/Temp Hide
-        // - Destroyed (`win.destroy()`) ONLY when the session actually ends (conserves WebView2 RAM)
-        if review_window_visible {
-            let review_win = match app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
-                Some(existing) => Some(existing),
-                None => WebviewWindowBuilder::new(
-                    &app_for_main,
-                    REVIEW_WINDOW_LABEL,
-                    WebviewUrl::App("review-overlay.html".into()),
-                )
-                .title("IELTS Flow Review")
-                .transparent(true)
-                .decorations(false)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .resizable(false)
-                .focused(false)
-                .focusable(false) // Strictly non-focusable until user explicitly opts into Typing Recall!
-                .visible(false)
-                .inner_size(review_width, review_height)
-                .build()
-                .ok()
-                .map(|w| {
-                    let _ = apply_overlay_window_styles(&w);
-                    // Only close session on user-initiated OS close (Alt+F4), NOT programmatic destroy!
-                    let close_app = app_for_main.clone();
-                    w.on_window_event(move |event| {
-                        if let WindowEvent::CloseRequested { .. } = event {
-                            clear_typing_focus_flag();
-                            sync_ephemeral_review_hotkeys(&close_app, None);
-                            let managed = close_app.state::<ManagedAppState>();
-                            let mut rt = managed.runtime.lock().expect("runtime lock");
-                            if rt.review_visible {
-                                let _ = rt.close_review_session(false);
-                            }
-                        }
-                    });
-                    w
-                }),
-            };
-
-            if let Some(win) = review_win {
-                let _ = apply_physical_rect(&win, review_rect);
                 if !typing_focus_active {
-                    let _ = set_click_through(&win, false);
-                    let _ = show_without_focus(&win, false);
+                    let _ = set_click_through(&win, click_through);
+                    let _ = show_without_focus(&win, click_through);
                 }
-            }
-        } else if review_session_open {
-            if let Some(win) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
+            } else if !VOCAB_CURRENTLY_HIDDEN.swap(true, Ordering::SeqCst) {
                 exit_opt_in_typing_focus(Some(&win), None);
                 let _ = hide_overlay(&win);
             }
-        } else if let Some(win) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
-            exit_opt_in_typing_focus(Some(&win), None);
-            let _ = win.destroy();
         }
 
-        // Emit state sync AFTER WebView2 Resume()/ShowWindow on the main thread so resumed
-        // overlays never drop the updated word/theme broadcast!
+        // Never show a second bottom-left window — destroy any leftover review-overlay instance
+        if let Some(stale_rev) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
+            let _ = stale_rev.destroy();
+        }
+
+        // Ephemeral Review Hotkeys (`Alt+A/B/C/D`, `Alt+S/R/H/T`) — never collide with Alt+1 / Alt+2!
+        sync_ephemeral_review_hotkeys(&app_for_main, ephemeral_type);
+
+        // Emit state sync AFTER WebView2 Resume()/ShowWindow on the main thread
         let _ = app_for_main.emit(STATE_SYNC_EVENT, &payload_for_emit);
     });
 
@@ -695,7 +649,7 @@ pub fn trigger_enter_review_typing_focus(app: &AppHandle) {
             return;
         }
         sync_ephemeral_review_hotkeys(&app_for_main, None);
-        if let Some(win) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
+        if let Some(win) = app_for_main.get_webview_window(VOCAB_WINDOW_LABEL) {
             let prev = enter_opt_in_typing_focus(&win);
             {
                 let managed = app_for_main.state::<ManagedAppState>();

@@ -190,6 +190,7 @@ export interface UiSyncPayload {
   smartHideActive: boolean;
   smartHideReason: string | null;
   aiKeyConfigured: boolean;
+  reviewActive: boolean;
   typingFocusActive: boolean;
   currentWord: WordCardDto;
   dailyProgressCount: number;

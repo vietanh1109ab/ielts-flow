@@ -77,16 +77,16 @@ pub fn setup_system_tray(
     };
 
     let interactive_label = if hotkey_report.interactive_ok {
-        format!("Interactive Mode ({})", settings.hotkey_interactive)
+        format!("Kéo thả & Đổi cỡ ({})", settings.hotkey_interactive)
     } else {
-        "Interactive Mode (Phím tắt bận — dùng Tray)".to_string()
+        "Kéo thả & Đổi cỡ (Phím tắt bận — dùng Tray)".to_string()
     };
     let hide_label = if hotkey_report.quick_hide_ok {
-        format!("Tạm ẩn / Hiện ngay ({})", settings.hotkey_quick_hide)
+        format!("Ẩn / Hiện ngay ({})", settings.hotkey_quick_hide)
     } else {
-        "Tạm ẩn / Hiện ngay (Phím tắt bận — dùng Tray)".to_string()
+        "Ẩn / Hiện ngay (Phím tắt bận — dùng Tray)".to_string()
     };
-    let quick_dict_label = if hotkey_report.quick_dict_ok {
+    let quick_dict_label = if !settings.hotkey_quick_dict.trim().is_empty() && hotkey_report.quick_dict_ok {
         format!("Tra từ nhanh Offline ({})", settings.hotkey_quick_dict)
     } else {
         "Tra từ nhanh Offline (Quick Dictionary)".to_string()
@@ -394,7 +394,7 @@ pub fn setup_system_tray(
     let lock_all = CheckMenuItem::with_id(
         app,
         "toggle_lock_all",
-        "Khóa vị trí 2 khung",
+        "Khóa vị trí khung",
         true,
         settings.vocab_overlay.position_locked,
         None::<&str>,
@@ -402,7 +402,7 @@ pub fn setup_system_tray(
     let reset_pos = MenuItem::with_id(
         app,
         "reset_positions",
-        "Đưa 2 khung về góc mặc định",
+        "Đưa khung về góc trên trái mặc định",
         true,
         None::<&str>,
     )?;

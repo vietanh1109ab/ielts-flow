@@ -19,10 +19,10 @@ pub struct PhysicalRect {
     pub height: u32,
 }
 
-pub const MIN_LOGICAL_WIDTH: f64 = 200.0;
-pub const MAX_LOGICAL_WIDTH: f64 = 460.0;
-pub const MIN_LOGICAL_HEIGHT: f64 = 88.0;
-pub const MAX_LOGICAL_HEIGHT: f64 = 360.0;
+pub const MIN_LOGICAL_WIDTH: f64 = 220.0;
+pub const MAX_LOGICAL_WIDTH: f64 = 720.0;
+pub const MIN_LOGICAL_HEIGHT: f64 = 100.0;
+pub const MAX_LOGICAL_HEIGHT: f64 = 520.0;
 pub const EDGE_MARGIN_LOGICAL: f64 = 8.0;
 
 fn sanitize_finite(val: f64, fallback: f64) -> f64 {

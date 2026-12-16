@@ -420,7 +420,7 @@ pub fn update_studio_settings_cmd(
         }
         if let Some(op) = patch.opacity {
             if op.is_finite() {
-                s.opacity = op.clamp(0.45, 1.0);
+                s.opacity = op.clamp(0.0, 1.0);
             }
         }
         if let Some(vm) = patch.vocab_mode {
@@ -463,7 +463,7 @@ pub fn update_studio_settings_cmd(
         }
         if let Some(hd) = patch.hotkey_quick_dict {
             let trimmed = hd.trim().to_string();
-            if !trimmed.is_empty() && trimmed != s.hotkey_quick_dict {
+            if trimmed != s.hotkey_quick_dict {
                 s.hotkey_quick_dict = trimmed;
                 hotkeys_changed = true;
             }

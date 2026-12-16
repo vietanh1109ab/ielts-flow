@@ -57,7 +57,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
 
   // Local draft fields with dirty tracking so ambient word rotation NEVER wipes in-progress edits!
   const [opacityDraft, setOpacityDraft] = useState(Math.round(settings.opacity * 100));
+  const [widthDraft, setWidthDraft] = useState(Math.round(settings.vocabOverlay.width));
+  const [heightDraft, setHeightDraft] = useState(Math.round(settings.vocabOverlay.height));
   const opacityTimerRef = useRef<number | null>(null);
+  const sizeTimerRef = useRef<number | null>(null);
   const [formDirty, setFormDirty] = useState(false);
   const [revMinDirty, setRevMinDirty] = useState(false);
 
@@ -76,6 +79,11 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
   useEffect(() => {
     setOpacityDraft(Math.round(settings.opacity * 100));
   }, [settings.opacity]);
+
+  useEffect(() => {
+    setWidthDraft(Math.round(settings.vocabOverlay.width));
+    setHeightDraft(Math.round(settings.vocabOverlay.height));
+  }, [settings.vocabOverlay.width, settings.vocabOverlay.height]);
 
   useEffect(() => {
     if (formDirty) return;
@@ -105,6 +113,9 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
     return () => {
       if (opacityTimerRef.current !== null) {
         window.clearTimeout(opacityTimerRef.current);
+      }
+      if (sizeTimerRef.current !== null) {
+        window.clearTimeout(sizeTimerRef.current);
       }
     };
   }, []);
@@ -148,9 +159,9 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
       {/* Live Preview Stage */}
       <div className="rounded-2xl border border-white/[0.09] overflow-hidden shadow-2xl">
         <div className="px-4 py-2 bg-[#141827] border-b border-white/[0.07] flex items-center justify-between text-[11.5px] text-slate-400">
-          <span>Live Preview — Mô phỏng trực tiếp trên desktop của bạn</span>
+          <span>Live Preview — 1 khung duy nhất (tự chuyển sang Trắc nghiệm khi đến lượt)</span>
           <span className="font-mono text-slate-300">
-            Theme: {settings.theme} · Opacity: {Math.round(settings.opacity * 100)}%
+            Nền: {opacityDraft === 0 ? 'Trong suốt 100%' : `${opacityDraft}%`} · Cỡ: {widthDraft}×{heightDraft}px
           </span>
         </div>
 
@@ -158,59 +169,18 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
           className={`relative min-h-[290px] p-5 flex flex-wrap items-center justify-between gap-6 ${
             settings.colorScheme === 'light'
               ? 'bg-gradient-to-br from-slate-200 via-sky-100 to-indigo-200'
-              : 'bg-[radial-gradient(ellipse_at_top_right,_rgba(99,102,241,0.28),_transparent_50%),radial-gradient(ellipse_at_bottom_left,_rgba(14,165,233,0.22),_transparent_50%),linear-gradient(135deg,#0d111d_0%,#141b2d_100%)]'
+              : 'bg-[radial-gradient(ellipse_at_top_left,_rgba(99,102,241,0.3),_transparent_50%),radial-gradient(ellipse_at_bottom_right,_rgba(14,165,233,0.24),_transparent_50%),linear-gradient(135deg,#0d111d_0%,#141b2d_100%)]'
           }`}
         >
-          {/* Preview: Review Overlay (Bottom-Left) */}
+          {/* Preview State 1: Passive Vocabulary */}
           <div className="flex flex-col gap-1.5">
             <span className="text-[10.5px] uppercase tracking-wider font-semibold text-slate-400">
-              Review Overlay ({ANCHORS.find((a) => a.id === settings.reviewOverlay.anchor)?.label})
-            </span>
-            <div style={{ width: 350, height: 225 }} className="pointer-events-none">
-              <FrameChrome
-                label="review-overlay"
-                theme={settings.theme}
-                colorScheme={settings.colorScheme}
-                opacity={settings.opacity}
-                interactive={false}
-                positionLocked={true}
-                mascotMood="curious"
-                hudTag="ACTIVE RECALL"
-              >
-                <div className="flex flex-col justify-between h-full text-left">
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-indigo-300 font-medium">
-                      {reviewPreview.questionTypeLabel}
-                    </div>
-                    <div className="text-[13px] font-semibold text-white mt-0.5 line-clamp-2">
-                      {reviewPreview.prompt}
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-1 mt-1">
-                    {reviewPreview.options.slice(0, 3).map((opt, idx) => (
-                      <div
-                        key={opt.index}
-                        className="px-2 py-1 rounded-lg bg-white/[0.08] border border-white/[0.08] text-[11px] text-slate-100 truncate"
-                      >
-                        <span className="text-indigo-300 font-mono mr-1.5">Alt+{idx + 1}</span>
-                        {opt.label}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </FrameChrome>
-            </div>
-          </div>
-
-          {/* Preview: Vocab Overlay (Top-Right) */}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[10.5px] uppercase tracking-wider font-semibold text-slate-400">
-              Vocabulary Overlay ({settings.vocabMode.toUpperCase()} · {ANCHORS.find((a) => a.id === settings.vocabOverlay.anchor)?.label})
+              Trạng thái 1 · Học từ vựng ({ANCHORS.find((a) => a.id === settings.vocabOverlay.anchor)?.label})
             </span>
             <div
               style={{
-                width: Math.min(370, Math.max(270, settings.vocabOverlay.width)),
-                height: Math.min(225, Math.max(150, settings.vocabOverlay.height)),
+                width: Math.min(430, Math.max(270, widthDraft)),
+                height: Math.min(245, Math.max(150, heightDraft)),
               }}
               className="pointer-events-none"
             >
@@ -218,38 +188,83 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 label="vocab-overlay"
                 theme={settings.theme}
                 colorScheme={settings.colorScheme}
-                opacity={settings.opacity}
+                opacity={opacityDraft / 100}
                 interactive={false}
                 positionLocked={true}
+                previewOnly={true}
                 mascotMood="idle"
                 hudTag={`IELTS // ${currentWord.cefrRef || 'B2'}`}
                 collocationBadge={currentWord.collocation || undefined}
                 progressPct={58}
               >
-                <div className="flex flex-col justify-between h-full text-left">
+                <div className={`flex flex-col justify-between h-full ${settings.theme === 'frosted_cloud' ? 'text-center items-center' : 'text-left'}`}>
                   <div>
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-[16px] font-bold text-white truncate">
+                    <div className={`flex items-baseline gap-1.5 flex-wrap ${settings.theme === 'frosted_cloud' ? 'justify-center' : ''}`}>
+                      <span className="text-[16px] font-bold overlay-text-crisp">
                         {currentWord.lemma}
                       </span>
-                      <span className="text-[10.5px] text-indigo-300 shrink-0">
-                        · {currentWord.pos}
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/40 text-indigo-100 shrink-0">
+                        {currentWord.pos}
                       </span>
                     </div>
                     {settings.vocabMode !== 'micro' && currentWord.ipaUk && (
-                      <div className="text-[11px] font-mono text-sky-300/90 mt-0.5">
+                      <div className="text-[11px] font-mono overlay-text-sub mt-0.5">
                         {currentWord.ipaUk}
                       </div>
                     )}
-                    <div className="text-[12.5px] font-medium text-emerald-200 mt-0.5 line-clamp-1">
+                    <div className="text-[13px] font-semibold overlay-text-meaning mt-0.5 line-clamp-1">
                       {currentWord.meaningVi}
                     </div>
                   </div>
                   {settings.vocabMode !== 'micro' && currentWord.exampleEn && (
-                    <div className="text-[11px] text-slate-300/90 italic line-clamp-2">
+                    <div className="text-[11px] overlay-text-sub italic line-clamp-2">
                       {currentWord.exampleEn}
                     </div>
                   )}
+                </div>
+              </FrameChrome>
+            </div>
+          </div>
+
+          {/* Preview State 2: In-place Active Recall Quiz */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[10.5px] uppercase tracking-wider font-semibold text-slate-400">
+              Trạng thái 2 · Tự chuyển Trắc nghiệm (cùng 1 khung)
+            </span>
+            <div style={{ width: 390, height: 245 }} className="pointer-events-none">
+              <FrameChrome
+                label="vocab-overlay"
+                theme={settings.theme}
+                colorScheme={settings.colorScheme}
+                opacity={opacityDraft / 100}
+                interactive={false}
+                positionLocked={true}
+                previewOnly={true}
+                mascotMood="curious"
+                hudTag="ACTIVE RECALL"
+              >
+                <div className="flex flex-col justify-between h-full text-left">
+                  <div>
+                    <div className="text-[9.5px] uppercase tracking-wider text-cyan-200 font-bold overlay-text-sub">
+                      ✦ {reviewPreview.questionTypeLabel}
+                    </div>
+                    <div className="text-[13.5px] font-bold overlay-text-crisp mt-0.5 line-clamp-2">
+                      {reviewPreview.prompt}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1 mt-1">
+                    {reviewPreview.options.slice(0, 3).map((opt, idx) => (
+                      <div
+                        key={opt.index}
+                        className="px-2.5 py-1 rounded-full bg-[#0b1020]/58 border border-white/25 text-[11px] text-white truncate"
+                      >
+                        <span className="text-cyan-200 font-mono mr-1.5">
+                          {String.fromCharCode(65 + idx)}
+                        </span>
+                        {opt.label}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </FrameChrome>
             </div>
@@ -316,17 +331,17 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
         <section className="rounded-2xl bg-[#121624] border border-white/[0.07] p-5 flex flex-col gap-4">
           <h2 className="text-[14px] font-semibold text-white">Hiển thị & Vị trí</h2>
 
-          {/* Opacity (debounced so dragging does not hammer SQLite on every pixel!) */}
+          {/* Opacity (0% = 100% transparent crystal overlay -> 100% solid) */}
           <div className="flex flex-col gap-1.5">
             <div className="flex justify-between text-[12px]">
-              <span className="text-slate-300">Độ trong suốt nền khung</span>
+              <span className="text-slate-300">Độ đục nền khung (0% = Trong suốt 100%)</span>
               <span className="font-mono-num text-indigo-300">
-                {opacityDraft}%
+                {opacityDraft === 0 ? '0% (Trong suốt 100%)' : `${opacityDraft}%`}
               </span>
             </div>
             <input
               type="range"
-              min={45}
+              min={0}
               max={100}
               step={1}
               value={opacityDraft}
@@ -339,10 +354,60 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 opacityTimerRef.current = window.setTimeout(() => {
                   opacityTimerRef.current = null;
                   void applyPatch({ opacity: nextPct / 100 });
-                }, 180);
+                }, 150);
               }}
               className="w-full accent-indigo-500 cursor-pointer"
             />
+          </div>
+
+          {/* Direct Width & Height Sliders */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-[11.5px]">
+                <span className="text-slate-300">Chiều rộng</span>
+                <span className="font-mono-num text-sky-300">{widthDraft} px</span>
+              </div>
+              <input
+                type="range"
+                min={220}
+                max={720}
+                step={4}
+                value={widthDraft}
+                onChange={(e) => {
+                  const nw = Number(e.target.value);
+                  setWidthDraft(nw);
+                  if (sizeTimerRef.current !== null) window.clearTimeout(sizeTimerRef.current);
+                  sizeTimerRef.current = window.setTimeout(() => {
+                    sizeTimerRef.current = null;
+                    void applyPatch({ vocabWidth: nw, vocabHeight: heightDraft });
+                  }, 140);
+                }}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-[11.5px]">
+                <span className="text-slate-300">Chiều cao</span>
+                <span className="font-mono-num text-sky-300">{heightDraft} px</span>
+              </div>
+              <input
+                type="range"
+                min={110}
+                max={520}
+                step={4}
+                value={heightDraft}
+                onChange={(e) => {
+                  const nh = Number(e.target.value);
+                  setHeightDraft(nh);
+                  if (sizeTimerRef.current !== null) window.clearTimeout(sizeTimerRef.current);
+                  sizeTimerRef.current = window.setTimeout(() => {
+                    sizeTimerRef.current = null;
+                    void applyPatch({ vocabWidth: widthDraft, vocabHeight: nh });
+                  }, 140);
+                }}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
+            </div>
           </div>
 
           {/* Vocab Mode */}
@@ -565,7 +630,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
             </div>
             <div className="grid grid-cols-3 gap-2.5 text-[12px]">
               <label className="flex flex-col gap-1">
-                <span className="text-slate-400">Interactive Mode</span>
+                <span className="text-slate-400">Kéo thả & Đổi cỡ</span>
                 <input
                   type="text"
                   value={hkInteractive}
@@ -577,7 +642,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-slate-400">Ẩn/hiện Overlay</span>
+                <span className="text-slate-400">Ẩn / Hiện khung</span>
                 <input
                   type="text"
                   value={hkQuickHide}
@@ -589,15 +654,16 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-slate-400">Tra từ nhanh</span>
+                <span className="text-slate-400">Tra từ nhanh (tùy chọn)</span>
                 <input
                   type="text"
+                  placeholder="Để trống = tắt"
                   value={hkQuickDict}
                   onChange={(e) => {
                     setFormDirty(true);
                     setHkQuickDict(e.target.value);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono placeholder:text-slate-600 outline-none focus:border-indigo-400"
                 />
               </label>
             </div>

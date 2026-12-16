@@ -121,32 +121,36 @@ pub fn register_global_hotkeys(
         }
     }
 
-    let dict_str = settings.hotkey_quick_dict.clone();
-    match parse_shortcut_label(&dict_str) {
-        Ok(shortcut) => {
-            let res = gs.on_shortcut(shortcut, |app, _s, event| {
-                if event.state() == ShortcutState::Pressed {
-                    open_quick_dict_window(app, None);
-                }
-            });
-            match res {
-                Ok(()) => {
-                    report.quick_dict_ok = true;
-                    store.push(shortcut);
-                }
-                Err(e) => {
-                    let msg = format!(
-                        "Không đăng ký được phím tắt Tra từ nhanh ({dict_str}): {e}. Dùng System Tray thay thế."
-                    );
-                    eprintln!("[IELTS Flow] Warning: {msg}");
-                    report.warnings.push(msg);
+    let dict_str = settings.hotkey_quick_dict.trim().to_string();
+    if dict_str.is_empty() {
+        report.quick_dict_ok = true;
+    } else {
+        match parse_shortcut_label(&dict_str) {
+            Ok(shortcut) => {
+                let res = gs.on_shortcut(shortcut, |app, _s, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        open_quick_dict_window(app, None);
+                    }
+                });
+                match res {
+                    Ok(()) => {
+                        report.quick_dict_ok = true;
+                        store.push(shortcut);
+                    }
+                    Err(e) => {
+                        let msg = format!(
+                            "Không đăng ký được phím tắt Tra từ nhanh ({dict_str}): {e}. Dùng System Tray thay thế."
+                        );
+                        eprintln!("[IELTS Flow] Warning: {msg}");
+                        report.warnings.push(msg);
+                    }
                 }
             }
-        }
-        Err(e) => {
-            let msg = format!("Phím tắt Tra từ nhanh không hợp lệ ({dict_str}): {e}");
-            eprintln!("[IELTS Flow] Warning: {msg}");
-            report.warnings.push(msg);
+            Err(e) => {
+                let msg = format!("Phím tắt Tra từ nhanh không hợp lệ ({dict_str}): {e}");
+                eprintln!("[IELTS Flow] Warning: {msg}");
+                report.warnings.push(msg);
+            }
         }
     }
 
@@ -171,8 +175,8 @@ pub fn unregister_all_hotkeys(app: &AppHandle) {
     }
 }
 
-/// Returns ONLY the exact ephemeral shortcut combos needed for a given `QuestionType`
-/// (avoids globally hijacking unused keys or Windows' built-in `Alt+Space` System Menu).
+/// Returns ONLY the exact ephemeral shortcut combos needed for a given `QuestionType`.
+/// Uses `Alt+A / B / C / D` for answers so they NEVER collide with `Alt+1` (drag/resize) or `Alt+2` (show/hide).
 pub fn ephemeral_bindings_for_question(qtype: QuestionType) -> Vec<(&'static str, &'static str, Option<usize>)> {
     let mut list = vec![
         ("Alt+S", "snooze", None),
@@ -184,15 +188,15 @@ pub fn ephemeral_bindings_for_question(qtype: QuestionType) -> Vec<(&'static str
             list.push(("Alt+T", "opt_in_typing", None));
         }
         QuestionType::SelfRecall => {
-            list.push(("Alt+1", "pick_option", Some(0)));
-            list.push(("Alt+2", "pick_option", Some(1)));
-            list.push(("Alt+3", "pick_option", Some(2)));
-            list.push(("Alt+4", "pick_option", Some(3)));
+            list.push(("Alt+A", "pick_option", Some(0)));
+            list.push(("Alt+B", "pick_option", Some(1)));
+            list.push(("Alt+C", "pick_option", Some(2)));
+            list.push(("Alt+D", "pick_option", Some(3)));
         }
         _ => {
-            list.push(("Alt+1", "pick_option", Some(0)));
-            list.push(("Alt+2", "pick_option", Some(1)));
-            list.push(("Alt+3", "pick_option", Some(2)));
+            list.push(("Alt+A", "pick_option", Some(0)));
+            list.push(("Alt+B", "pick_option", Some(1)));
+            list.push(("Alt+C", "pick_option", Some(2)));
         }
     }
     list
@@ -288,12 +292,14 @@ mod tests {
             }
             if qt == QuestionType::TypingRecall {
                 assert!(bindings.iter().any(|(c, _, _)| *c == "Alt+T"));
-                assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+1"));
+                assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+A"));
             }
             if qt == QuestionType::EnToVi {
                 assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+T"));
-                assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+4"));
+                assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+D"));
             }
+            // Never collide with Alt+1 (drag/resize) or Alt+2 (show/hide)
+            assert!(!bindings.iter().any(|(c, _, _)| *c == "Alt+1" || *c == "Alt+2"));
         }
         assert!(parse_shortcut_label("NotAValid+Key+Combo!!!").is_err());
     }

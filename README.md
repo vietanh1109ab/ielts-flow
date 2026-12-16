@@ -55,13 +55,12 @@
 
 | Phím tắt | Chức năng | Phạm vi |
 |---|---|---|
-| `Alt+Shift+I` | Bật/tắt **Interactive Mode** (kéo thả, đổi kích thước, bấm nút trên Vocab Overlay) | Toàn hệ thống (tùy chỉnh được) |
-| `Alt+Shift+H` | Ẩn / Hiện nhanh cả 2 Overlay | Toàn hệ thống (tùy chỉnh được) |
-| `Alt+Shift+D` | Mở **Quick Dictionary** tra từ nhanh offline (tự nhận từ ngắn trong clipboard cục bộ) | Toàn hệ thống (tùy chỉnh được) |
-| `Alt+1` / `Alt+2` / `Alt+3` / `Alt+4` | Chọn đáp án nhanh trên Review Overlay | Chỉ kích hoạt khi thẻ Review đang hiện |
-| `Alt+H` | Hiện gợi ý / Lật thẻ Review | Chỉ kích hoạt khi thẻ Review đang hiện |
-| `Alt+R` | Nghe lại phát âm UK của thẻ Review | Chỉ kích hoạt khi thẻ Review đang hiện |
-| `Alt+S` | Hoãn (Snooze) thẻ Review không bị phạt FSRS | Chỉ kích hoạt khi thẻ Review đang hiện |
+| `Alt+1` | Bật/tắt chế độ **Kéo thả & Đổi kích thước** (kéo di chuyển, kéo góc hoặc bấm `−`/`+` để đổi cỡ) | Toàn hệ thống (tùy chỉnh được) |
+| `Alt+2` | **Ẩn / Hiện** khung nhanh | Toàn hệ thống (tùy chỉnh được) |
+| `Alt+A` / `Alt+B` / `Alt+C` / `Alt+D` | Chọn nhanh đáp án trắc nghiệm (hoặc bấm trực tiếp bằng chuột) | Chỉ kích hoạt khi câu hỏi trắc nghiệm đang hiện |
+| `Alt+H` | Hiện gợi ý / Lật đáp án | Chỉ kích hoạt khi câu hỏi trắc nghiệm đang hiện |
+| `Alt+R` | Nghe lại phát âm UK | Chỉ kích hoạt khi câu hỏi trắc nghiệm đang hiện |
+| `Alt+S` | Hoãn câu hỏi không bị tính sai | Chỉ kích hoạt khi câu hỏi trắc nghiệm đang hiện |
 | `Alt+T` | Bật nhập liệu opt-in cho dạng **Typing Recall** (`Esc` để thoát & trả focus) | Chỉ kích hoạt trên thẻ Typing Recall |
 
 ---

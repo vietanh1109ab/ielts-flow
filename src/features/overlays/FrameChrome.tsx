@@ -1,6 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { EyeOff, GripHorizontal, Lock, Unlock } from 'lucide-react';
+import {
+  EyeOff,
+  GripHorizontal,
+  Lock,
+  Minus,
+  Plus,
+  Unlock,
+} from 'lucide-react';
 import type { ColorScheme, FrameTheme } from '../../lib/types';
 import {
   resizeOverlayBy,
@@ -24,6 +31,7 @@ interface FrameChromeProps {
   hudTag?: string;
   collocationBadge?: string;
   progressPct?: number;
+  previewOnly?: boolean;
   children: React.ReactNode;
 }
 
@@ -35,19 +43,22 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
   interactive,
   positionLocked,
   mascotMood = 'idle',
-  hideTooltip = 'Tạm ẩn (Alt+Shift+H)',
+  hideTooltip = 'Ẩn / Hiện (Alt+2)',
   onQuickHide,
   hudTag,
   collocationBadge,
   progressPct = 0,
+  previewOnly = false,
   children,
 }) => {
-  const variant = label === 'vocab-overlay' ? 'vocab' : 'review';
+  const safeOpacity = Math.max(0, Math.min(1, Number.isFinite(opacity) ? opacity : 0));
+  const variant = mascotMood === 'idle' ? 'vocab' : 'review';
   const resizeStartRef = useRef<{ x: number; y: number } | null>(null);
   const draggingRef = useRef(false);
   const moveSaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (previewOnly) return;
     let active = true;
     let unlisten: (() => void) | null = null;
 
@@ -64,7 +75,7 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
             moveSaveTimerRef.current = null;
             draggingRef.current = false;
             void saveCurrentOverlayRect(label);
-          }, 180);
+          }, 160);
         });
       } catch {
         // Non-Tauri preview context
@@ -78,10 +89,15 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
       }
       if (unlisten) unlisten();
     };
-  }, [interactive, positionLocked, label]);
+  }, [interactive, positionLocked, label, previewOnly]);
 
   const handleDragMouseDown = async (e: React.MouseEvent) => {
-    if (!interactive || positionLocked || e.button !== 0) return;
+    if (previewOnly || !interactive || positionLocked || e.button !== 0) return;
+    // Allow clicking buttons/inputs inside interactive mode without hijacking click into drag
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, select, [data-no-drag="true"]')) {
+      return;
+    }
     e.preventDefault();
     draggingRef.current = true;
     try {
@@ -92,7 +108,7 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
   };
 
   const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!interactive || positionLocked || e.button !== 0) return;
+    if (previewOnly || !interactive || positionLocked || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     resizeStartRef.current = { x: e.screenX, y: e.screenY };
@@ -121,7 +137,7 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
     }
   };
 
-  const stopHeaderButtonMouseDown = (e: React.MouseEvent) => {
+  const stopButtonMouseDown = (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
   };
@@ -140,360 +156,357 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
     await togglePositionLock(label);
   };
 
-  const renderInteractiveChrome = (compact = false) => (
-    <div
-      onMouseDown={handleDragMouseDown}
-      title={
-        interactive
-          ? positionLocked
-            ? 'Vị trí đang khóa'
-            : 'Kéo để di chuyển khung'
-          : undefined
-      }
-      className={`flex items-center justify-between gap-2 ${compact ? 'mb-0.5 min-h-[14px]' : 'mb-1 min-h-[16px]'} ${
-        interactive && !positionLocked ? 'cursor-grab active:cursor-grabbing' : ''
-      }`}
-    >
-      <div className="flex items-center gap-1.5">
-        {interactive ? (
-          <span className="inline-flex items-center gap-1 text-[9.5px] font-medium tracking-wider uppercase px-1.5 py-[1px] rounded-full bg-indigo-500/30 text-indigo-100 border border-indigo-400/45">
-            Interactive
-          </span>
-        ) : theme === 'dynamic_capsule' ? (
-          <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold tracking-wider uppercase text-slate-400">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            IELTS FLOW
-          </span>
-        ) : (
-          <span className="h-[8px]" />
-        )}
-      </div>
+  const handleQuickResize = async (e: React.MouseEvent, dw: number, dh: number) => {
+    e.stopPropagation();
+    await resizeOverlayBy(label, dw, dh);
+  };
 
-      <div className="flex items-center gap-1 text-slate-400">
-        {interactive && !positionLocked && (
-          <GripHorizontal className="w-3.5 h-3.5 opacity-75" />
-        )}
-        {interactive && (
+  // Floating translucent edit controls shown ONLY when Alt+1 Edit Mode is active!
+  const renderEditToolbar = () =>
+    interactive && !previewOnly ? (
+      <div className="absolute top-1.5 right-2 z-30 flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0b1020]/85 border border-cyan-300/60 shadow-lg text-[10px] text-cyan-100">
+        {!positionLocked && <GripHorizontal className="w-3 h-3 text-cyan-300" />}
+        <span className="font-medium tracking-wide">
+          {positionLocked ? 'Đã khóa' : 'Kéo thả'}
+        </span>
+        {!positionLocked && (
           <>
             <button
               type="button"
               tabIndex={-1}
-              onMouseDown={stopHeaderButtonMouseDown}
-              onClick={handleLockClick}
-              title={positionLocked ? 'Mở khóa vị trí' : 'Khóa vị trí'}
-              className="p-0.5 rounded hover:bg-white/10 hover:text-white transition-colors"
+              onMouseDown={stopButtonMouseDown}
+              onClick={(e) => void handleQuickResize(e, -28, -18)}
+              title="Thu nhỏ khung"
+              className="p-0.5 rounded-full hover:bg-white/15 text-slate-200 hover:text-white cursor-pointer"
             >
-              {positionLocked ? (
-                <Lock className="w-3 h-3 text-amber-300" />
-              ) : (
-                <Unlock className="w-3 h-3" />
-              )}
+              <Minus className="w-3 h-3" />
             </button>
             <button
               type="button"
               tabIndex={-1}
-              onMouseDown={stopHeaderButtonMouseDown}
-              onClick={handleHideClick}
-              title={hideTooltip}
-              className="p-0.5 rounded hover:bg-white/10 hover:text-white transition-colors"
+              onMouseDown={stopButtonMouseDown}
+              onClick={(e) => void handleQuickResize(e, 28, 18)}
+              title="Phóng to khung"
+              className="p-0.5 rounded-full hover:bg-white/15 text-slate-200 hover:text-white cursor-pointer"
             >
-              <EyeOff className="w-3 h-3" />
+              <Plus className="w-3 h-3" />
             </button>
           </>
         )}
+        <button
+          type="button"
+          tabIndex={-1}
+          onMouseDown={stopButtonMouseDown}
+          onClick={handleLockClick}
+          title={positionLocked ? 'Mở khóa vị trí' : 'Khóa vị trí'}
+          className="p-0.5 rounded-full hover:bg-white/15 text-slate-200 hover:text-white cursor-pointer"
+        >
+          {positionLocked ? (
+            <Lock className="w-3 h-3 text-amber-300" />
+          ) : (
+            <Unlock className="w-3 h-3" />
+          )}
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          onMouseDown={stopButtonMouseDown}
+          onClick={handleHideClick}
+          title={hideTooltip}
+          className="p-0.5 rounded-full hover:bg-white/15 text-slate-200 hover:text-white cursor-pointer"
+        >
+          <EyeOff className="w-3 h-3" />
+        </button>
       </div>
-    </div>
-  );
+    ) : null;
 
+  // Bright, easy-to-grab corner resize grip shown whenever Alt+1 Edit Mode is active!
   const renderResizeHandle = () =>
-    interactive && !positionLocked ? (
+    interactive && !positionLocked && !previewOnly ? (
       <div
+        data-no-drag="true"
         onPointerDown={handleResizePointerDown}
         onPointerUp={(e) => void finishResize(e, true)}
         onPointerCancel={(e) => void finishResize(e, false)}
-        title="Kéo góc để đổi kích thước"
-        className="absolute right-1.5 bottom-1.5 z-30 w-3.5 h-3.5 cursor-nwse-resize opacity-70 hover:opacity-100"
+        title="Kéo góc này để đổi kích thước tự do"
+        className="absolute right-1 bottom-1 z-30 w-6 h-6 rounded-br-xl rounded-tl-lg bg-cyan-500/35 hover:bg-cyan-400/55 border border-cyan-300/80 flex items-center justify-center cursor-nwse-resize shadow-md transition-colors"
       >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
           <path
-            d="M8 2L2 8M9 5.5L5.5 9"
-            stroke="currentColor"
-            strokeWidth="1.2"
+            d="M9.5 2.5L2.5 9.5M10.5 6.5L6.5 10.5"
+            stroke="#e0f2fe"
+            strokeWidth="1.6"
             strokeLinecap="round"
-            className="text-indigo-300"
           />
         </svg>
       </div>
     ) : null;
 
+  const editGuideOverlay =
+    interactive && !previewOnly ? (
+      <div className="pointer-events-none absolute inset-0.5 z-20 rounded-2xl border border-dashed border-cyan-300/65" />
+    ) : null;
+
   const rootStyle = {
-    '--overlay-opacity': String(opacity),
+    '--overlay-opacity': String(safeOpacity),
   } as React.CSSProperties;
 
+  const dragClass =
+    interactive && !positionLocked && !previewOnly
+      ? 'cursor-grab active:cursor-grabbing'
+      : '';
+
   // =========================================================================
-  // OPTION E — CHIBI FOX SPEECH BUBBLE (Non-Rectangular Organic Bubble + Fox)
+  // OPTION E — CHIBI FOX SPEECH BUBBLE (Top-Left Native: Fox Left + Crystal Bubble)
   // =========================================================================
   if (theme === 'chibi_fox_bubble') {
-    if (variant === 'vocab') {
-      return (
-        <div
-          data-color-scheme={colorScheme}
-          style={rootStyle}
-          className="relative w-full h-full box-border p-1.5 flex items-center gap-1"
-        >
-          <div className="relative flex-1 h-full flex flex-col">
-            <div
-              data-interactive={interactive ? 'true' : 'false'}
-              className="fox-speech-bubble flex-1 w-full flex flex-col justify-between px-4 py-2.5 box-border"
-            >
-              {renderInteractiveChrome(true)}
-              <div className="flex-1 flex flex-col justify-between min-h-0">
-                {children}
-              </div>
-              {renderResizeHandle()}
-            </div>
-            {/* Organic curved speech tail pointing directly to chibi fox */}
-            <svg
-              className="absolute -right-[13px] top-1/2 -translate-y-1/2 pointer-events-none z-10"
-              width="16"
-              height="24"
-              viewBox="0 0 16 24"
-              fill="none"
-            >
-              <path
-                d="M1 4 C7 6, 12 9, 15 12 C11 15, 6 18, 1 20"
-                fill={`rgba(18, 22, 36, ${opacity})`}
-                stroke="rgba(154, 216, 244, 0.45)"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-          <div className="shrink-0 -ml-0.5 self-center">
-            <ChibiMascot theme="chibi_fox_bubble" variant="vocab" mood={mascotMood} />
-          </div>
-        </div>
-      );
-    }
-
-    // Review variant: Curious Chibi Fox on left + Thought Bubble & Floating Pills on right
     return (
       <div
         data-color-scheme={colorScheme}
         style={rootStyle}
-        className="relative w-full h-full box-border p-1.5 flex items-end gap-1.5"
+        onMouseDown={handleDragMouseDown}
+        className={`overlay-root-clean relative w-full h-full box-border p-1.5 flex items-center gap-1.5 ${dragClass}`}
       >
-        <div className="shrink-0 -mr-1 pb-1">
-          <ChibiMascot theme="chibi_fox_bubble" variant="review" mood={mascotMood} />
+        {editGuideOverlay}
+        {renderEditToolbar()}
+
+        {/* Adorable 3-tailed Chibi White Spirit Fox hugging the top-left corner! */}
+        <div className="shrink-0 self-center -mr-1">
+          <ChibiMascot theme="chibi_fox_bubble" variant={variant} mood={mascotMood} />
         </div>
-        <div className="relative flex-1 h-full flex flex-col justify-between min-h-0">
-          {renderInteractiveChrome(true)}
-          <div className="flex-1 flex flex-col justify-between min-h-0">
-            {children}
+
+        {/* Crystal 100%-transparent speech bubble */}
+        <div className="relative flex-1 h-full flex flex-col min-w-0">
+          {/* Curved speech tail pointing left to Chibi Fox */}
+          <svg
+            className="absolute -left-[12px] top-1/2 -translate-y-1/2 pointer-events-none z-10"
+            width="14"
+            height="22"
+            viewBox="0 0 14 22"
+            fill="none"
+          >
+            <path
+              d="M13 3 C7 5, 3 8, 1 11 C4 14, 8 17, 13 19"
+              fill={safeOpacity > 0.01 ? `rgba(16, 20, 34, ${safeOpacity})` : 'none'}
+              stroke="rgba(147, 217, 252, 0.72)"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+          <div
+            data-interactive={interactive ? 'true' : 'false'}
+            className="fox-speech-bubble flex-1 w-full flex flex-col justify-between px-4 py-3 box-border min-h-0"
+          >
+            <div className="flex-1 flex flex-col justify-between min-h-0">{children}</div>
           </div>
-          {renderResizeHandle()}
         </div>
+
+        {renderResizeHandle()}
       </div>
     );
   }
 
   // =========================================================================
-  // OPTION F — CHAMFERED SCI-FI HUD SHARD (45° Cut-Corner Polygonal HUD)
+  // OPTION F — CHAMFERED SCI-FI HUD SHARD (100% Crystal Transparent Polygonal HUD)
   // =========================================================================
   if (theme === 'chamfer_hud') {
-    const isVocab = variant === 'vocab';
+    const strokeCol = interactive
+      ? 'rgba(34, 211, 238, 0.95)'
+      : 'rgba(56, 189, 248, 0.72)';
     return (
       <div
         data-color-scheme={colorScheme}
         style={rootStyle}
-        className="relative w-full h-full box-border px-1.5 pt-4 pb-5 flex flex-col"
+        onMouseDown={handleDragMouseDown}
+        className={`overlay-root-clean relative w-full h-full box-border px-2 pt-4 pb-5 flex flex-col ${dragClass}`}
       >
-        {/* Top Angled Header Cap ("IELTS // B2" or "ACTIVE RECALL") */}
+        {editGuideOverlay}
+        {renderEditToolbar()}
+
+        {/* Top Angled Header Cap */}
         <div
-          onMouseDown={handleDragMouseDown}
-          className={`absolute top-[2px] ${isVocab ? 'left-7' : 'left-5'} z-20 p-[1px] chamfer-cap ${
-            interactive && !positionLocked ? 'cursor-grab active:cursor-grabbing' : ''
-          }`}
+          className="absolute top-[2px] left-7 z-20 p-[1px] chamfer-cap"
           style={{
-            background: 'linear-gradient(90deg, rgba(34,211,238,0.8), rgba(129,140,248,0.7))',
+            background: 'linear-gradient(90deg, rgba(34,211,238,0.85), rgba(129,140,248,0.75))',
           }}
         >
-          <div className="chamfer-cap bg-[#0e1422]/95 px-3 py-[2px] text-[9.5px] font-mono font-semibold tracking-widest text-cyan-200 uppercase">
-            {hudTag ?? (isVocab ? 'IELTS // B2' : 'ACTIVE RECALL')}
+          <div className="chamfer-cap bg-[#0b1120]/75 px-3 py-[1.5px] text-[9.5px] font-mono font-semibold tracking-widest text-cyan-200 uppercase">
+            {hudTag ?? 'IELTS // FLOW'}
           </div>
         </div>
 
-        {/* Double-Bevel Polygonal Shard */}
-        <div
-          className={`flex-1 p-[1.5px] ${isVocab ? 'chamfer-vocab-shell' : 'chamfer-review-shell'} shadow-2xl`}
-          style={{
-            background: interactive
-              ? 'linear-gradient(135deg, rgba(34,211,238,0.95) 0%, rgba(129,140,248,0.95) 100%)'
-              : 'linear-gradient(135deg, rgba(34,211,238,0.75) 0%, rgba(99,102,241,0.55) 55%, rgba(34,211,238,0.28) 100%)',
-          }}
-        >
-          <div
-            className={`w-full h-full ${isVocab ? 'chamfer-vocab-shell' : 'chamfer-review-shell'} px-4 py-2.5 flex flex-col justify-between box-border`}
-            style={{ backgroundColor: `rgba(13, 18, 30, ${opacity})` }}
+        {/* True transparent polygonal SVG outline (never uses an opaque gradient wrapper!) */}
+        <div className="relative flex-1 w-full min-h-0">
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox="0 0 380 200"
+            preserveAspectRatio="none"
+            fill="none"
+            style={{ filter: 'drop-shadow(0 0 8px rgba(34,211,238,0.28))' }}
           >
-            {renderInteractiveChrome(true)}
-            <div className="flex-1 flex flex-col justify-between min-h-0">
-              {children}
-            </div>
-            {renderResizeHandle()}
+            <polygon
+              points="20,1 366,1 379,14 379,180 360,199 14,199 1,186 1,20"
+              fill={safeOpacity > 0.01 ? `rgba(11, 17, 30, ${safeOpacity})` : 'none'}
+              stroke={strokeCol}
+              strokeWidth={interactive ? '2' : '1.5'}
+            />
+          </svg>
+          <div className="relative z-10 w-full h-full px-5 py-3 flex flex-col justify-between box-border">
+            {children}
           </div>
         </div>
 
         {/* Bottom Detached Angled Phrase Shard */}
-        {isVocab && collocationBadge && (
+        {collocationBadge && (
           <div
-            className="absolute right-5 bottom-[1px] z-20 p-[1px] chamfer-shard-pill"
+            className="absolute right-6 bottom-[1px] z-20 p-[1px] chamfer-shard-pill"
             style={{
-              background: 'linear-gradient(90deg, rgba(34,211,238,0.6), rgba(129,140,248,0.5))',
+              background: 'linear-gradient(90deg, rgba(34,211,238,0.65), rgba(129,140,248,0.55))',
             }}
           >
-            <div className="chamfer-shard-pill bg-[#0f1726]/95 px-3 py-[2px] text-[10.5px] font-medium text-cyan-200 truncate max-w-[230px]">
+            <div className="chamfer-shard-pill bg-[#0b1222]/75 px-3 py-[2px] text-[10.5px] font-medium text-cyan-200 truncate max-w-[240px]">
               {collocationBadge}
             </div>
           </div>
         )}
+
+        {renderResizeHandle()}
       </div>
     );
   }
 
   // =========================================================================
-  // OPTION G — FROSTED CLOUD & CRESCENT MOON (Sculpted Puffy Cloud SVG)
+  // OPTION G — CRYSTAL CLOUD & CRESCENT MOON (Redesigned Wide-Belly 100% Transparent Cloud)
   // =========================================================================
   if (theme === 'frosted_cloud') {
-    const isVocab = variant === 'vocab';
-    // Progress dot position along bottom cloud wave (x from 80..280)
     const clampedPct = Math.max(0, Math.min(100, progressPct));
-    const beadX = 82 + (196 * clampedPct) / 100;
-    const beadY = 201 + Math.sin((clampedPct / 100) * Math.PI * 2) * 3.2;
+    const beadX = 88 + (244 * clampedPct) / 100;
+    const beadY = 212 + Math.sin((clampedPct / 100) * Math.PI * 2) * 3.0;
+    const gradId = `cloudStroke-${previewOnly ? 'prev' : 'live'}`;
+    const fillId = `cloudFill-${previewOnly ? 'prev' : 'live'}`;
 
     return (
       <div
         data-color-scheme={colorScheme}
         style={rootStyle}
-        className="relative w-full h-full box-border flex flex-col items-center justify-center"
+        onMouseDown={handleDragMouseDown}
+        className={`overlay-root-clean relative w-full h-full box-border flex flex-col items-center justify-center ${dragClass}`}
       >
-        {/* Full Sculpted Cloud Silhouette SVG */}
+        {editGuideOverlay}
+        {renderEditToolbar()}
+
+        {/* Sculpted wide-belly crystal cloud outline — 100% transparent interior when opacity = 0! */}
         <svg
           className="absolute inset-0 w-full h-full pointer-events-none"
-          viewBox="0 0 368 232"
+          viewBox="0 0 420 236"
           preserveAspectRatio="none"
           fill="none"
-          style={{ filter: 'drop-shadow(0 12px 24px rgba(5, 8, 22, 0.55))' }}
+          style={{ filter: 'drop-shadow(0 0 10px rgba(167, 139, 250, 0.34))' }}
         >
           <defs>
-            <linearGradient id={`cloudFill-${variant}`} x1="0" y1="0" x2="368" y2="232" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#1e2238" stopOpacity={opacity} />
-              <stop offset="100%" stopColor="#121526" stopOpacity={Math.min(0.95, opacity + 0.05)} />
+            <linearGradient id={fillId} x1="0" y1="0" x2="420" y2="236" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#171c30" stopOpacity={safeOpacity} />
+              <stop offset="100%" stopColor="#0f1324" stopOpacity={safeOpacity} />
             </linearGradient>
-            <linearGradient id={`cloudStroke-${variant}`} x1="20" y1="20" x2="348" y2="212" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor={interactive ? '#67e8f9' : '#c4b5fd'} stopOpacity="0.72" />
-              <stop offset="55%" stopColor="#818cf8" stopOpacity="0.4" />
-              <stop offset="100%" stopColor="#fde68a" stopOpacity="0.62" />
+            <linearGradient id={gradId} x1="20" y1="20" x2="400" y2="216" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor={interactive ? '#67e8f9' : '#c4b5fd'} stopOpacity="0.88" />
+              <stop offset="50%" stopColor="#93c5fd" stopOpacity="0.65" />
+              <stop offset="100%" stopColor="#fde68a" stopOpacity="0.82" />
             </linearGradient>
           </defs>
           <path
-            d="M78 206 C38 206 14 182 14 148 C14 118 36 94 64 90 C74 52 108 26 148 26 C180 26 208 42 222 66 C234 56 250 50 268 50 C306 50 334 78 338 112 C352 122 358 138 358 156 C358 186 334 206 298 206 Z"
-            fill={`url(#cloudFill-${variant})`}
-            stroke={`url(#cloudStroke-${variant})`}
+            d="M68 214 C28 214 10 186 12 150 C14 116 36 90 68 84 C82 44 120 22 168 22 C208 22 240 40 258 64 C272 52 292 46 314 48 C356 52 384 82 388 118 C404 130 410 148 406 168 C400 198 372 214 334 214 Z"
+            fill={safeOpacity > 0.01 ? `url(#${fillId})` : 'none'}
+            stroke={`url(#${gradId})`}
             strokeWidth={interactive ? '2.2' : '1.7'}
           />
-          {isVocab && (
-            <>
-              {/* Golden 3D-shaded crescent moon + sparkling stars on top-right cloud dome */}
-              <path
-                d="M274 22 A15 15 0 1 0 294 42 A11.5 11.5 0 1 1 274 22 Z"
-                fill="#FDE68A"
-                stroke="#F59E0B"
-                strokeWidth="0.9"
-              />
-              <path d="M302 24 L304 29 L309 31 L304 33 L302 38 L300 33 L295 31 L300 29 Z" fill="#FEF08A" />
-              <path d="M254 20 L255.2 23 L258 24.2 L255.2 25.4 L254 28.4 L252.8 25.4 L250 24.2 L252.8 23 Z" fill="#DDD6FE" />
-              {/* Wavy glowing progress curve hugging bottom cloud edge */}
-              <path
-                d="M82 201 Q132 194 180 201 T278 201"
-                stroke="rgba(255,255,255,0.14)"
-                strokeWidth="2.6"
-                strokeLinecap="round"
-              />
-              <path
-                d={`M82 201 Q132 194 ${beadX} ${beadY}`}
-                stroke="#c4b5fd"
-                strokeWidth="2.8"
-                strokeLinecap="round"
-              />
-              <circle cx={beadX} cy={beadY} r="4.2" fill="#FDE68A" />
-              <circle cx={beadX} cy={beadY} r="7.5" fill="#FDE68A" opacity="0.28" />
-            </>
-          )}
+          {/* Gleaming Crescent Moon & Sparkle Stars perched neatly above right dome */}
+          <path
+            d="M320 14 A14 14 0 1 0 339 33 A10.5 10.5 0 1 1 320 14 Z"
+            fill="#FDE68A"
+            stroke="#F59E0B"
+            strokeWidth="0.9"
+          />
+          <path d="M348 18 L350 23 L355 25 L350 27 L348 32 L346 27 L341 25 L346 23 Z" fill="#FEF08A" />
+          <path d="M298 16 L299.4 19.2 L302.5 20.5 L299.4 21.8 L298 25 L296.6 21.8 L293.5 20.5 L296.6 19.2 Z" fill="#DDD6FE" />
+
+          {/* Glowing wavy progress line hugging bottom edge */}
+          <path
+            d="M88 212 Q150 205 210 212 T332 212"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <path
+            d={`M88 212 Q150 205 ${beadX} ${beadY}`}
+            stroke="#c4b5fd"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+          <circle cx={beadX} cy={beadY} r="4.2" fill="#FDE68A" />
+          <circle cx={beadX} cy={beadY} r="7.5" fill="#FDE68A" opacity="0.32" />
         </svg>
 
-        {/* Clean inner content centered inside the wide belly of the cloud */}
-        <div className="relative z-10 w-full h-full px-11 pt-10 pb-8 flex flex-col justify-between box-border">
-          {renderInteractiveChrome(true)}
-          <div className="flex-1 flex flex-col justify-between min-h-0">
-            {children}
-          </div>
-          {renderResizeHandle()}
+        {/* Generous safe inner canvas so long collocations wrap neatly INSIDE the cloud! */}
+        <div className="relative z-10 w-full h-full px-14 pt-12 pb-8 flex flex-col justify-between box-border overflow-hidden">
+          {children}
         </div>
+
+        {renderResizeHandle()}
       </div>
     );
   }
 
   // =========================================================================
-  // OPTION H — SWALLOWTAIL RIBBON BOOKMARK (V-Cut Origami Ribbon + Eyelet)
+  // OPTION H — SWALLOWTAIL RIBBON BOOKMARK (100% Crystal Transparent Origami Ribbon)
   // =========================================================================
   if (theme === 'ribbon_bookmark') {
-    const isVocab = variant === 'vocab';
+    const strokeCol = interactive
+      ? 'rgba(251, 191, 36, 0.95)'
+      : 'rgba(245, 215, 130, 0.78)';
     return (
       <div
         data-color-scheme={colorScheme}
         style={rootStyle}
-        className="relative w-full h-full box-border p-1.5 flex flex-col"
+        onMouseDown={handleDragMouseDown}
+        className={`overlay-root-clean relative w-full h-full box-border p-1.5 flex flex-col ${dragClass}`}
       >
-        <div
-          className={`relative flex-1 p-[1.5px] ${isVocab ? 'ribbon-vocab-shell' : 'ribbon-review-shell'} shadow-2xl`}
-          style={{
-            background: interactive
-              ? 'linear-gradient(90deg, rgba(251,191,36,0.95), rgba(129,140,248,0.9))'
-              : 'linear-gradient(90deg, rgba(212,175,55,0.75) 0%, rgba(245,215,130,0.55) 50%, rgba(212,175,55,0.75) 100%)',
-          }}
-        >
-          <div
-            className={`relative w-full h-full ${isVocab ? 'ribbon-vocab-shell' : 'ribbon-review-shell'} ${
-              isVocab ? 'pl-8 pr-4' : 'pl-4 pr-8'
-            } py-2.5 flex flex-col justify-between box-border`}
-            style={{ backgroundColor: `rgba(22, 25, 34, ${opacity})` }}
-          >
-            {/* Gold eyelet pin + subtle origami fold accent */}
-            <div
-              className={`absolute top-2.5 ${isVocab ? 'right-3' : 'right-6'} pointer-events-none flex items-center gap-1`}
-            >
-              <span className="w-3 h-3 rounded-full border-[1.8px] border-amber-300/85 bg-[#0d1018] shadow-inner inline-block" />
-            </div>
+        {editGuideOverlay}
+        {renderEditToolbar()}
 
-            {renderInteractiveChrome(true)}
-            <div className="flex-1 flex flex-col justify-between min-h-0">
-              {children}
-            </div>
-            {renderResizeHandle()}
+        <div className="relative flex-1 w-full min-h-0">
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox="0 0 380 200"
+            preserveAspectRatio="none"
+            fill="none"
+            style={{ filter: 'drop-shadow(0 0 8px rgba(245, 215, 130, 0.25))' }}
+          >
+            <polygon
+              points="1,1 356,1 378,100 356,199 1,199"
+              fill={safeOpacity > 0.01 ? `rgba(20, 23, 34, ${safeOpacity})` : 'none'}
+              stroke={strokeCol}
+              strokeWidth={interactive ? '2' : '1.6'}
+            />
+          </svg>
+          {/* Gold eyelet pin */}
+          <div className="absolute top-3 right-8 pointer-events-none">
+            <span className="w-3 h-3 rounded-full border-[1.8px] border-amber-300/90 inline-block" />
+          </div>
+          <div className="relative z-10 w-full h-full pl-5 pr-10 py-3 flex flex-col justify-between box-border">
+            {children}
           </div>
         </div>
+
+        {renderResizeHandle()}
       </div>
     );
   }
 
   // =========================================================================
-  // CLASSIC COMPACT STYLES (OPTIONS A, B, C, D)
+  // CLASSIC COMPACT STYLES (OPTIONS A, B, C, D — 100% Transparent Crystal Borders)
   // =========================================================================
-  const hasTopMascot =
-    (theme === 'chibi_owl' && (variant === 'vocab' || variant === 'review')) ||
-    (theme === 'cozy_chibi_cat' && variant === 'vocab');
-  const hasLeftMascot = theme === 'cozy_chibi_cat' && variant === 'review';
+  const hasTopMascot = theme === 'chibi_owl' || theme === 'cozy_chibi_cat';
 
   return (
     <div
@@ -501,43 +514,35 @@ export const FrameChrome: React.FC<FrameChromeProps> = ({
       style={{
         ...rootStyle,
         paddingTop: hasTopMascot ? '38px' : '6px',
-        paddingLeft: hasLeftMascot ? '40px' : '6px',
+        paddingLeft: '6px',
         paddingRight: '6px',
         paddingBottom: '6px',
       }}
-      className="relative w-full h-full box-border flex flex-col"
+      onMouseDown={handleDragMouseDown}
+      className={`overlay-root-clean relative w-full h-full box-border flex flex-col ${dragClass}`}
     >
+      {editGuideOverlay}
+      {renderEditToolbar()}
+
       {hasTopMascot && (
         <div
           className={`absolute z-20 pointer-events-none ${
-            theme === 'chibi_owl' && variant === 'vocab'
-              ? 'top-[0px] left-[16px]'
-              : theme === 'chibi_owl' && variant === 'review'
-                ? 'top-[0px] right-[18px]'
-                : 'top-[2px] left-1/2 -translate-x-1/2'
+            theme === 'chibi_owl' ? 'top-[0px] left-[18px]' : 'top-[2px] left-1/2 -translate-x-1/2'
           }`}
         >
           <ChibiMascot theme={theme} variant={variant} mood={mascotMood} />
         </div>
       )}
 
-      {hasLeftMascot && (
-        <div className="absolute z-20 left-[2px] bottom-[16px] pointer-events-none">
-          <ChibiMascot theme={theme} variant="review" mood={mascotMood} />
-        </div>
-      )}
-
       <div
         data-frame-theme={theme}
         data-interactive={interactive ? 'true' : 'false'}
-        className="overlay-card flex-1 w-full flex flex-col justify-between px-3.5 py-2.5 box-border"
+        className="overlay-card flex-1 w-full flex flex-col justify-between px-4 py-3 box-border min-h-0"
       >
-        {renderInteractiveChrome(false)}
-        <div className="flex-1 flex flex-col justify-between min-h-0">
-          {children}
-        </div>
-        {renderResizeHandle()}
+        <div className="flex-1 flex flex-col justify-between min-h-0">{children}</div>
       </div>
+
+      {renderResizeHandle()}
     </div>
   );
 };

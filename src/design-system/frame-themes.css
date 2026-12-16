@@ -1,46 +1,68 @@
-/* 8 Switchable Overlay Frame Themes (Classic A-D + Non-Rectangular E-H) */
+/* 8 Switchable 100%-Transparent-Ready Overlay Frame Themes (Classic A-D + Non-Rectangular E-H) */
+
+.overlay-root-clean {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Razor-sharp halo readability so 100%-transparent floating text pops on ANY light/dark wallpaper */
+.overlay-text-crisp {
+  color: #ffffff;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.96),
+    0 0 10px rgba(0, 0, 0, 0.78),
+    0 0 1px rgba(0, 0, 0, 0.98);
+}
+
+.overlay-text-sub {
+  color: rgba(236, 244, 255, 0.92);
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.95),
+    0 0 8px rgba(0, 0, 0, 0.72);
+}
+
+.overlay-text-meaning {
+  color: #a7f3d0;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.96),
+    0 0 9px rgba(0, 0, 0, 0.78);
+}
 
 .overlay-card {
   position: relative;
   background-color: rgba(var(--bg-overlay-rgb), var(--overlay-opacity));
-  border: 1px solid var(--border-subtle);
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 var(--border-specular);
+  border: 1.5px solid rgba(196, 210, 255, 0.42);
+  box-shadow: 0 0 14px rgba(99, 102, 241, 0.14);
   transition:
     border-color 160ms ease,
     box-shadow 160ms ease,
-    transform 160ms ease;
+    background-color 160ms ease;
 }
 
 .overlay-card[data-interactive='true'] {
-  border-color: rgba(129, 140, 248, 0.78);
+  border-color: rgba(103, 232, 249, 0.9);
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.52),
-    0 0 0 1px rgba(99, 102, 241, 0.48),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    0 0 0 1.5px rgba(99, 102, 241, 0.55),
+    0 0 22px rgba(56, 189, 248, 0.25);
 }
 
-/* OPTION A — OBSIDIAN GLASS */
+/* OPTION A — OBSIDIAN GLASS (Crystal Hairline Frame) */
 .overlay-card[data-frame-theme='obsidian_glass'] {
-  border-radius: 14px;
-  border-color: rgba(255, 255, 255, 0.11);
+  border-radius: 16px;
+  border-color: rgba(255, 255, 255, 0.34);
 }
 
 /* OPTION B — CHIBI OWL BUDDY */
 .overlay-card[data-frame-theme='chibi_owl'] {
-  border-radius: 18px;
-  border-color: rgba(139, 147, 255, 0.28);
-  box-shadow:
-    0 14px 34px rgba(10, 12, 26, 0.5),
-    0 0 18px rgba(99, 102, 241, 0.12),
-    inset 0 1px 0 rgba(199, 210, 254, 0.22);
+  border-radius: 20px;
+  border-color: rgba(165, 180, 252, 0.55);
+  box-shadow: 0 0 16px rgba(129, 140, 248, 0.18);
 }
 
 /* OPTION C — DYNAMIC CAPSULE */
 .overlay-card[data-frame-theme='dynamic_capsule'] {
-  border-radius: 20px;
-  border-color: rgba(255, 255, 255, 0.10);
+  border-radius: 22px;
+  border-color: rgba(167, 243, 208, 0.45);
   overflow: hidden;
 }
 
@@ -57,80 +79,44 @@
 
 /* OPTION D — COZY CHIBI CAT */
 .overlay-card[data-frame-theme='cozy_chibi_cat'] {
-  border-radius: 17px;
-  border-color: rgba(246, 200, 132, 0.34);
-  box-shadow:
-    0 14px 34px rgba(15, 12, 24, 0.52),
-    0 0 0 1px rgba(167, 139, 250, 0.18),
-    inset 0 0 0 1px rgba(251, 191, 36, 0.12);
+  border-radius: 19px;
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.16);
 }
 
 /* ==========================================================================
-   NON-RECTANGULAR SILHOUETTES (OPTIONS E, F, G, H — Google Flow Renders)
+   NON-RECTANGULAR CRYSTAL SILHOUETTES (OPTIONS E, F, G, H)
    ========================================================================== */
 
-/* OPTION E — CHIBI FOX SPEECH BUBBLE */
+/* OPTION E — CHIBI FOX SPEECH BUBBLE (Crystal Transparent Organic Bubble) */
 .fox-speech-bubble {
   position: relative;
-  background: linear-gradient(
-    145deg,
-    rgba(24, 30, 44, var(--overlay-opacity)) 0%,
-    rgba(16, 19, 32, calc(var(--overlay-opacity) + 0.04)) 100%
-  );
-  border-radius: 34px 30px 28px 34px / 28px 32px 26px 30px;
-  border: 1.5px solid rgba(154, 216, 244, 0.42);
+  background-color: rgba(16, 20, 34, var(--overlay-opacity));
+  border-radius: 28px 34px 32px 26px / 26px 30px 28px 28px;
+  border: 1.6px solid rgba(147, 217, 252, 0.68);
   box-shadow:
-    0 14px 34px rgba(4, 8, 20, 0.55),
-    0 0 22px rgba(129, 140, 248, 0.16),
-    inset 0 1.5px 0 rgba(186, 230, 253, 0.28),
-    inset 0 -1px 0 rgba(192, 132, 252, 0.22);
+    0 0 16px rgba(56, 189, 248, 0.2),
+    inset 0 1px 0 rgba(224, 242, 254, 0.35);
 }
 
 .fox-speech-bubble[data-interactive='true'] {
-  border-color: rgba(103, 232, 249, 0.85);
+  border-color: rgba(103, 232, 249, 0.95);
   box-shadow:
-    0 14px 36px rgba(4, 8, 20, 0.6),
     0 0 0 1.5px rgba(99, 102, 241, 0.55),
-    0 0 24px rgba(56, 189, 248, 0.22);
-}
-
-.fox-thought-bubble {
-  background: linear-gradient(
-    145deg,
-    rgba(24, 30, 44, var(--overlay-opacity)) 0%,
-    rgba(16, 19, 32, calc(var(--overlay-opacity) + 0.04)) 100%
-  );
-  border-radius: 32px 32px 28px 18px / 28px 28px 24px 22px;
-  border: 1.5px solid rgba(165, 212, 248, 0.45);
-  box-shadow:
-    0 10px 26px rgba(4, 8, 20, 0.5),
-    inset 0 1.5px 0 rgba(224, 242, 254, 0.28);
+    0 0 24px rgba(56, 189, 248, 0.3);
 }
 
 /* OPTION F — CHAMFERED SCI-FI HUD SHARD */
 .chamfer-vocab-shell {
   clip-path: polygon(
-    22px 0%,
+    20px 0%,
     calc(100% - 14px) 0%,
     100% 14px,
-    100% calc(100% - 22px),
-    calc(100% - 22px) 100%,
+    100% calc(100% - 20px),
+    calc(100% - 20px) 100%,
     14px 100%,
     0% calc(100% - 14px),
-    0% 22px
-  );
-}
-
-.chamfer-review-shell {
-  clip-path: polygon(
-    14px 0%,
-    calc(100% - 24px) 0%,
-    100% 24px,
-    100% calc(100% - 14px),
-    calc(100% - 14px) 100%,
-    22px 100%,
-    0% calc(100% - 22px),
-    0% 14px
+    0% 20px
   );
 }
 
@@ -148,11 +134,7 @@
 
 /* OPTION H — SWALLOWTAIL RIBBON BOOKMARK */
 .ribbon-vocab-shell {
-  clip-path: polygon(22px 0%, 100% 0%, 100% 100%, 22px 100%, 0% 50%);
-}
-
-.ribbon-review-shell {
-  clip-path: polygon(0% 0%, calc(100% - 22px) 0%, 100% 50%, calc(100% - 22px) 100%, 0% 100%);
+  clip-path: polygon(0% 0%, calc(100% - 20px) 0%, 100% 50%, calc(100% - 20px) 100%, 0% 100%);
 }
 
 .ribbon-answer-strip {
@@ -161,34 +143,35 @@
 
 .chibi-mascot {
   pointer-events: none;
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
 }
 
 .progress-track {
-  height: 2.5px;
+  height: 3px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
   overflow: hidden;
 }
 
 .progress-fill-default {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #6366f1 0%, #818cf8 100%);
+  background: linear-gradient(90deg, #38bdf8 0%, #818cf8 100%);
   transition: width 260ms ease;
 }
 
 .progress-fill-cozy {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #f59e0b 0%, #a78bfa 100%);
+  background: linear-gradient(90deg, #fbbf24 0%, #c084fc 100%);
   transition: width 260ms ease;
 }
 
 .progress-fill-capsule {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #34d399 0%, #6366f1 100%);
+  background: linear-gradient(90deg, #34d399 0%, #38bdf8 100%);
   transition: width 260ms ease;
 }
 
@@ -200,6 +183,6 @@
 
 .progress-fill-ribbon {
   height: 100%;
-  background: linear-gradient(90deg, #d4af37 0%, #f5d782 100%);
+  background: linear-gradient(90deg, #fbbf24 0%, #fde68a 100%);
   transition: width 260ms ease;
 }

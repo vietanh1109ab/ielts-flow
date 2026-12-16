@@ -62,7 +62,7 @@ pub enum AnchorCorner {
 
 impl Default for AnchorCorner {
     fn default() -> Self {
-        Self::TopRight
+        Self::TopLeft
     }
 }
 
@@ -83,10 +83,10 @@ impl Default for OverlayPlacement {
     fn default() -> Self {
         Self {
             monitor_id: None,
-            anchor: AnchorCorner::TopRight,
-            offset_x: 16.0,
-            offset_y: 48.0,
-            width: 382.0,
+            anchor: AnchorCorner::TopLeft,
+            offset_x: 18.0,
+            offset_y: 18.0,
+            width: 396.0,
             height: 224.0,
             visible: true,
             position_locked: false,
@@ -131,6 +131,7 @@ pub struct AppSettings {
     pub excluded_processes: Vec<String>,
     pub ai_config: AiConfig,
     pub placement_completed: bool,
+    pub unified_single_overlay_v2: bool,
     pub learning_mode: LearningModeConfig,
     pub vocab_overlay: OverlayPlacement,
     pub review_overlay: OverlayPlacement,
@@ -141,13 +142,13 @@ impl Default for AppSettings {
         Self {
             theme: FrameTheme::ChibiFoxBubble,
             color_scheme: ColorScheme::Dark,
-            opacity: 0.88,
+            opacity: 0.0,
             vocab_mode: VocabDisplayMode::Compact,
             rotation_interval_sec: 150,
-            interactive_timeout_sec: 12,
-            hotkey_interactive: "Alt+Shift+I".to_string(),
-            hotkey_quick_hide: "Alt+Shift+H".to_string(),
-            hotkey_quick_dict: "Alt+Shift+D".to_string(),
+            interactive_timeout_sec: 45,
+            hotkey_interactive: "Alt+1".to_string(),
+            hotkey_quick_hide: "Alt+2".to_string(),
+            hotkey_quick_dict: String::new(),
             review_interval_min: None,
             review_auto_hide_sec: 25,
             idle_threshold_sec: 90,
@@ -158,20 +159,21 @@ impl Default for AppSettings {
             excluded_processes: default_excluded_processes(),
             ai_config: AiConfig::default(),
             placement_completed: false,
+            unified_single_overlay_v2: true,
             learning_mode: LearningModeConfig::default(),
             vocab_overlay: OverlayPlacement {
                 monitor_id: None,
-                anchor: AnchorCorner::TopRight,
-                offset_x: 16.0,
-                offset_y: 48.0,
-                width: 382.0,
+                anchor: AnchorCorner::TopLeft,
+                offset_x: 18.0,
+                offset_y: 18.0,
+                width: 396.0,
                 height: 224.0,
                 visible: true,
                 position_locked: false,
             },
             review_overlay: OverlayPlacement {
                 monitor_id: None,
-                anchor: AnchorCorner::BottomLeft,
+                anchor: AnchorCorner::TopLeft,
                 offset_x: 18.0,
                 offset_y: 18.0,
                 width: 408.0,
@@ -231,6 +233,7 @@ pub struct UiSyncPayload {
     pub smart_hide_active: bool,
     pub smart_hide_reason: Option<String>,
     pub ai_key_configured: bool,
+    pub review_active: bool,
     pub typing_focus_active: bool,
     pub current_word: WordCardDto,
     pub daily_progress_count: usize,
@@ -254,9 +257,9 @@ impl VocabDisplayMode {
                 VocabDisplayMode::Full => (372.0, 266.0),
             },
             FrameTheme::FrostedCloud => match self {
-                VocabDisplayMode::Micro => (310.0, 168.0),
-                VocabDisplayMode::Compact => (368.0, 232.0),
-                VocabDisplayMode::Full => (384.0, 260.0),
+                VocabDisplayMode::Micro => (340.0, 178.0),
+                VocabDisplayMode::Compact => (416.0, 236.0),
+                VocabDisplayMode::Full => (442.0, 276.0),
             },
             FrameTheme::RibbonBookmark => match self {
                 VocabDisplayMode::Micro => (296.0, 128.0),

@@ -198,7 +198,11 @@ export const ControlCenterApp: React.FC = () => {
             className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-200 text-[12px] font-medium transition-colors cursor-pointer"
           >
             <Search className="w-3.5 h-3.5 text-sky-300" />
-            <span>Tra từ nhanh ({syncState.settings.hotkeyQuickDict})</span>
+            <span>
+              {syncState.settings.hotkeyQuickDict
+                ? `Tra từ nhanh (${syncState.settings.hotkeyQuickDict})`
+                : 'Tra từ nhanh Offline'}
+            </span>
           </button>
 
           <button

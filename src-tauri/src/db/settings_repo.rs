@@ -15,7 +15,25 @@ pub fn load_settings(conn: &Connection) -> Result<AppSettings, DbError> {
         .optional()?;
 
     match raw {
-        Some(json) => Ok(serde_json::from_str::<AppSettings>(&json)?),
+        Some(json) => {
+            let mut parsed: AppSettings = serde_json::from_str(&json)?;
+            // One-time upgrade for existing pre-v2 saved DBs: migrate old TopRight/opaque/Alt+Shift
+            // defaults to the unified Top-Left 100%-transparent Alt+1 / Alt+2 layout.
+            if !json.contains("\"unifiedSingleOverlayV2\"") {
+                let defaults = AppSettings::default();
+                parsed.opacity = 0.0;
+                parsed.hotkey_interactive = defaults.hotkey_interactive;
+                parsed.hotkey_quick_hide = defaults.hotkey_quick_hide;
+                parsed.hotkey_quick_dict = defaults.hotkey_quick_dict;
+                parsed.interactive_timeout_sec = defaults.interactive_timeout_sec;
+                parsed.vocab_overlay.anchor = defaults.vocab_overlay.anchor;
+                parsed.vocab_overlay.offset_x = defaults.vocab_overlay.offset_x;
+                parsed.vocab_overlay.offset_y = defaults.vocab_overlay.offset_y;
+                parsed.unified_single_overlay_v2 = true;
+                let _ = save_settings(conn, &parsed);
+            }
+            Ok(parsed)
+        }
         None => Ok(AppSettings::default()),
     }
 }
