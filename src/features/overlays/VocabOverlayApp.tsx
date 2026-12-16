@@ -363,10 +363,13 @@ export const VocabOverlayApp: React.FC = () => {
                 <button
                   type="button"
                   tabIndex={-1}
+                  disabled={currentWord.id <= 0}
                   onMouseDown={preventFocusMouseDown}
-                  onClick={() => void vocabMarkStatus(currentWord.id, 'known')}
+                  onClick={() => {
+                    if (currentWord.id > 0) void vocabMarkStatus(currentWord.id, 'known');
+                  }}
                   title="Đưa vào kiểm tra xác nhận nhanh"
-                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border transition-colors ${
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border transition-colors disabled:opacity-40 ${
                     isMarkedKnown
                       ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
                       : 'border-white/10 text-[var(--text-secondary)] hover:bg-white/10 hover:text-white'
@@ -378,10 +381,13 @@ export const VocabOverlayApp: React.FC = () => {
                 <button
                   type="button"
                   tabIndex={-1}
+                  disabled={currentWord.id <= 0}
                   onMouseDown={preventFocusMouseDown}
-                  onClick={() => void vocabMarkStatus(currentWord.id, 'learning')}
+                  onClick={() => {
+                    if (currentWord.id > 0) void vocabMarkStatus(currentWord.id, 'learning');
+                  }}
                   title="Ưu tiên ôn tập sớm"
-                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border transition-colors ${
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border transition-colors disabled:opacity-40 ${
                     isLearningState
                       ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
                       : 'border-white/10 text-[var(--text-secondary)] hover:bg-white/10 hover:text-white'

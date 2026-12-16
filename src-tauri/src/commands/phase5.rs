@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, We
 
 use crate::ai::{
     delete_api_key_secure, explain_word_with_ai, has_api_key_secure, save_api_key_secure,
-    AiConfig, AiExplanationResponse,
+    validate_and_build_chat_url, AiConfig, AiExplanationResponse,
 };
 use crate::commands::{
     now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
@@ -27,7 +27,7 @@ use crate::overlay::config::UiSyncPayload;
 use crate::windows_native::clipboard::{
     get_cursor_screen_pos, read_clipboard_text_local, sanitize_clipboard_lookup,
 };
-use crate::windows_native::monitors::enumerate_monitors;
+use crate::windows_native::monitors::{enumerate_monitors, monitor_id_for_point};
 use crate::windows_native::smart_hide::normalize_process_name;
 
 pub const QUICK_DICT_WINDOW_LABEL: &str = "quick-dict";
@@ -58,7 +58,9 @@ pub fn open_quick_dict_window(app: &AppHandle, initial_query: Option<String>) {
             let _ = existing.unminimize();
             let _ = existing.show();
             let _ = existing.set_focus();
-            let _ = existing.emit(QUICK_DICT_QUERY_EVENT, query);
+            if !query.is_empty() {
+                let _ = existing.emit(QUICK_DICT_QUERY_EVENT, query);
+            }
             return;
         }
 
@@ -103,9 +105,11 @@ pub fn open_quick_dict_window(app: &AppHandle, initial_query: Option<String>) {
 fn compute_quick_dict_pos(logical_w: f64, logical_h: f64) -> Option<(i32, i32)> {
     let (cx, cy) = get_cursor_screen_pos()?;
     let monitors = enumerate_monitors();
-    let mon = monitors
-        .iter()
-        .find(|m| cx >= m.left && cx < m.right && cy >= m.top && cy < m.bottom)
+    let pt_mon_id = monitor_id_for_point(cx, cy);
+    let mon = pt_mon_id
+        .as_deref()
+        .and_then(|id| monitors.iter().find(|m| m.id == id))
+        .or_else(|| monitors.iter().find(|m| cx >= m.left && cx < m.right && cy >= m.top && cy < m.bottom))
         .or_else(|| monitors.iter().find(|m| m.is_primary))
         .or_else(|| monitors.first())?;
 
@@ -310,6 +314,10 @@ pub fn save_ai_settings_cmd(
     config: AiConfig,
     api_key: Option<String>,
 ) -> Result<UiSyncPayload, String> {
+    let trimmed_url = config.base_url.trim().to_string();
+    if config.enabled || !trimmed_url.is_empty() {
+        validate_and_build_chat_url(&trimmed_url)?;
+    }
     if let Some(key) = api_key {
         let trimmed = key.trim();
         if !trimmed.is_empty() {
@@ -320,7 +328,7 @@ pub fn save_ai_settings_cmd(
         let mut s = state.settings.lock().expect("settings lock");
         s.ai_config = AiConfig {
             enabled: config.enabled,
-            base_url: config.base_url.trim().to_string(),
+            base_url: trimmed_url,
             model: config.model.trim().to_string(),
         };
     }

@@ -40,6 +40,10 @@ impl Database {
         &self.conn
     }
 
+    pub fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
     pub fn replace_connection(&mut self, conn: Connection) {
         self.conn = conn;
     }

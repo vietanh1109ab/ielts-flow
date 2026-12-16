@@ -62,18 +62,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
 
   const [licensesText, setLicensesText] = useState<string | null>(null);
 
-  // Phase 5: Smart Hide & App Exclusion & Optional AI
+  // Phase 5: Smart Hide & App Exclusion & Optional AI (dirty guard prevents background sync overwrites!)
   const [newExeInput, setNewExeInput] = useState<string>('');
+  const [aiDirty, setAiDirty] = useState<boolean>(false);
   const [aiEnabled, setAiEnabled] = useState<boolean>(syncState.settings.aiConfig.enabled);
   const [aiBaseUrl, setAiBaseUrl] = useState<string>(syncState.settings.aiConfig.baseUrl);
   const [aiModel, setAiModel] = useState<string>(syncState.settings.aiConfig.model);
   const [aiKeyDraft, setAiKeyDraft] = useState<string>('');
 
   useEffect(() => {
+    if (aiDirty) return;
     setAiEnabled(syncState.settings.aiConfig.enabled);
     setAiBaseUrl(syncState.settings.aiConfig.baseUrl);
     setAiModel(syncState.settings.aiConfig.model);
-  }, [syncState.settings.aiConfig]);
+  }, [
+    aiDirty,
+    syncState.settings.aiConfig.enabled,
+    syncState.settings.aiConfig.baseUrl,
+    syncState.settings.aiConfig.model,
+  ]);
 
   const refreshBackups = useCallback(async () => {
     try {
@@ -195,6 +202,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
         aiKeyDraft.trim() ? aiKeyDraft.trim() : undefined,
       );
       setAiKeyDraft('');
+      setAiDirty(false);
       setStatusMessage('Đã lưu cấu hình AI (API key lưu an toàn trong Windows Credential Manager).');
     } catch (err) {
       setStatusMessage(`Lỗi lưu AI API: ${String(err)}`);
@@ -536,7 +544,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
             <input
               type="checkbox"
               checked={aiEnabled}
-              onChange={(e) => setAiEnabled(e.target.checked)}
+              onChange={(e) => {
+                setAiDirty(true);
+                setAiEnabled(e.target.checked);
+              }}
               className="accent-indigo-500 w-4 h-4"
             />
             <span>Cho phép gọi AI giải thích sâu khi tôi bấm nút trong Quick Dictionary</span>
@@ -548,7 +559,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
               <input
                 type="text"
                 value={aiBaseUrl}
-                onChange={(e) => setAiBaseUrl(e.target.value)}
+                onChange={(e) => {
+                  setAiDirty(true);
+                  setAiBaseUrl(e.target.value);
+                }}
                 placeholder="https://api.openai.com/v1"
                 className="px-3 py-1.5 rounded-xl bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
               />
@@ -558,7 +572,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
               <input
                 type="text"
                 value={aiModel}
-                onChange={(e) => setAiModel(e.target.value)}
+                onChange={(e) => {
+                  setAiDirty(true);
+                  setAiModel(e.target.value);
+                }}
                 placeholder="gpt-4o-mini"
                 className="px-3 py-1.5 rounded-xl bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
               />

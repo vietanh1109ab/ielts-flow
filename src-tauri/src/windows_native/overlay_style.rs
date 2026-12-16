@@ -251,7 +251,22 @@ mod win {
         enforce_overlay_ex_style(window, click_through)?;
         let hwnd = extract_hwnd(window)?;
         let _ = window.with_webview(|wv| unsafe {
-            let _ = wv.controller().SetIsVisible(true);
+            let controller = wv.controller();
+            if let Ok(core) = controller.CoreWebView2() {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                };
+                use windows_core::Interface;
+                if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                    let _ = wv3.Resume();
+                }
+                if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                    let _ = wv19.SetMemoryUsageTargetLevel(
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                    );
+                }
+            }
+            let _ = controller.SetIsVisible(true);
         });
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -271,7 +286,24 @@ mod win {
     pub fn hide_overlay(window: &WebviewWindow) -> Result<(), String> {
         let hwnd = extract_hwnd(window)?;
         let _ = window.with_webview(|wv| unsafe {
-            let _ = wv.controller().SetIsVisible(false);
+            let controller = wv.controller();
+            let _ = controller.SetIsVisible(false);
+            if let Ok(core) = controller.CoreWebView2() {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                };
+                use webview2_com::TrySuspendCompletedHandler;
+                use windows_core::Interface;
+                if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                    let _ = wv19.SetMemoryUsageTargetLevel(
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                    );
+                }
+                if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = wv3.TrySuspend(&handler);
+                }
+            }
         });
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);

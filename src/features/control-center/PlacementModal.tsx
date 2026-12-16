@@ -29,9 +29,11 @@ export const PlacementModal: React.FC<PlacementModalProps> = ({ onClose }) => {
   const [current, setCurrent] = useState<PlacementQuestionDto | null>(null);
   const [summary, setSummary] = useState<PlacementSummaryDto | null>(null);
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadNext = useCallback(async (nextHistory: PlacementAnswerRecord[]) => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const q = await placementNextQuestion(nextHistory);
       if (!q) {
@@ -41,6 +43,8 @@ export const PlacementModal: React.FC<PlacementModalProps> = ({ onClose }) => {
       } else {
         setCurrent(q);
       }
+    } catch (err) {
+      setErrorMsg(`Không thể tải câu hỏi Placement Test: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -49,6 +53,8 @@ export const PlacementModal: React.FC<PlacementModalProps> = ({ onClose }) => {
   const handleStart = () => {
     setHistory([]);
     setSummary(null);
+    setCurrent(null);
+    setErrorMsg(null);
     setPhase('testing');
     void loadNext([]);
   };
@@ -69,9 +75,12 @@ export const PlacementModal: React.FC<PlacementModalProps> = ({ onClose }) => {
 
   const handleSkip = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       await placementSkip();
       onClose();
+    } catch (err) {
+      setErrorMsg(`Không thể bỏ qua Placement Test: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -80,9 +89,12 @@ export const PlacementModal: React.FC<PlacementModalProps> = ({ onClose }) => {
   const handleApply = async (applyRec: boolean) => {
     if (!summary || busy) return;
     setBusy(true);
+    setErrorMsg(null);
     try {
       await placementFinish(summary, applyRec);
       onClose();
+    } catch (err) {
+      setErrorMsg(`Không thể lưu kết quả Placement Test: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -116,6 +128,25 @@ export const PlacementModal: React.FC<PlacementModalProps> = ({ onClose }) => {
 
         {/* Body */}
         <div className="p-6 flex flex-col gap-4">
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px] flex items-center justify-between gap-2">
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                onClick={() => void loadNext(history)}
+                className="px-2.5 py-1 rounded-lg bg-white/10 text-white text-[11px] cursor-pointer shrink-0"
+              >
+                Thử lại
+              </button>
+            </div>
+          )}
+
+          {phase === 'testing' && !current && !errorMsg && (
+            <div className="py-10 text-center text-[13px] text-slate-400">
+              Đang chuẩn bị câu hỏi thích ứng...
+            </div>
+          )}
+
           {phase === 'intro' && (
             <>
               <div className="text-[13.5px] text-slate-200 leading-relaxed">

@@ -6,6 +6,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -14,6 +16,12 @@ use tauri::{AppHandle, Emitter};
 use crate::audio::Accent;
 
 pub const PIPER_PROGRESS_EVENT: &str = "ieltsflow://piper-progress";
+static PIPER_INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn install_lock() -> &'static tokio::sync::Mutex<()> {
+    PIPER_INSTALL_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
 
 const PIPER_WINDOWS_ZIP_URL: &str =
     "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
@@ -64,7 +72,8 @@ async fn download_file_atomic(
         return Err(format!("HTTP {} khi tải {url}", resp.status()));
     }
     let total = resp.content_length().unwrap_or(0);
-    let tmp = dest.with_extension(format!("part.{}", std::process::id()));
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = dest.with_extension(format!("part.{}.{seq}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
 
     let mut file = std::fs::File::create(&tmp).map_err(|e| format!("Tạo tệp tạm lỗi: {e}"))?;
@@ -139,17 +148,23 @@ pub async fn install_piper_voice_pack(
     data_dir: &Path,
     accent: Accent,
 ) -> Result<String, String> {
+    // Single-flight guard prevents concurrent installs from clobbering engine extraction / temp files!
+    let _guard = install_lock()
+        .try_lock()
+        .map_err(|_| "Đang có tiến trình tải Piper TTS khác chạy — vui lòng chờ hoàn tất.".to_string())?;
+
     let piper_dir = data_dir.join("piper");
     std::fs::create_dir_all(&piper_dir).map_err(|e| format!("Tạo thư mục piper lỗi: {e}"))?;
 
     let client = reqwest::Client::builder()
-        .user_agent("IeltsFlow/0.1.0")
+        .user_agent("IeltsFlow/1.0.0")
         .timeout(std::time::Duration::from_secs(300))
         .build()
         .map_err(|e| format!("HTTP client lỗi: {e}"))?;
 
     let piper_exe = piper_dir.join("piper.exe");
-    if !piper_exe.exists() {
+    let engine_sentinel = piper_dir.join(".engine_ready");
+    if !piper_exe.exists() || !engine_sentinel.exists() {
         emit_progress(app, accent, "engine", 5, "Đang tải bộ máy Piper TTS Windows (~20 MB)...");
         let zip_path = piper_dir.join("piper_windows_amd64.zip");
         download_file_atomic(&client, PIPER_WINDOWS_ZIP_URL, &zip_path, |p| {
@@ -164,11 +179,16 @@ pub async fn install_piper_voice_pack(
         .await?;
 
         emit_progress(app, accent, "extract", 42, "Đang giải nén Piper TTS...");
-        extract_piper_zip_safely(&zip_path, &piper_dir)?;
+        let z_clone = zip_path.clone();
+        let d_clone = piper_dir.clone();
+        tokio::task::spawn_blocking(move || extract_piper_zip_safely(&z_clone, &d_clone))
+            .await
+            .map_err(|e| format!("Lỗi tác vụ giải nén: {e}"))??;
         let _ = std::fs::remove_file(&zip_path);
         if !piper_exe.exists() {
             return Err("Giải nén thành công nhưng không thấy piper.exe".to_string());
         }
+        let _ = std::fs::write(&engine_sentinel, b"ok");
     }
 
     let (onnx_url, json_url, model_stem, label) = match accent {

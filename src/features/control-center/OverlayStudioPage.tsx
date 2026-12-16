@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -55,28 +55,59 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
-  // Local draft fields for text inputs & sliders that commit cleanly
+  // Local draft fields with dirty tracking so ambient word rotation NEVER wipes in-progress edits!
+  const [opacityDraft, setOpacityDraft] = useState(Math.round(settings.opacity * 100));
+  const opacityTimerRef = useRef<number | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
+  const [revMinDirty, setRevMinDirty] = useState(false);
+
   const [hkInteractive, setHkInteractive] = useState(settings.hotkeyInteractive);
   const [hkQuickHide, setHkQuickHide] = useState(settings.hotkeyQuickHide);
   const [hkQuickDict, setHkQuickDict] = useState(settings.hotkeyQuickDict);
   const [rotSec, setRotSec] = useState(settings.rotationIntervalSec);
-  const [revMin, setRevMin] = useState(settings.reviewIntervalMin ?? 12);
+  const [revMin, setRevMin] = useState<string>(
+    settings.reviewIntervalMin !== null ? String(settings.reviewIntervalMin) : '',
+  );
   const [autoHideSec, setAutoHideSec] = useState(settings.reviewAutoHideSec);
   const [interactiveSec, setInteractiveSec] = useState(settings.interactiveTimeoutSec);
   const [idleSec, setIdleSec] = useState(settings.idleThresholdSec);
   const [snoozeMin, setSnoozeMin] = useState(settings.snoozeMinutes);
 
   useEffect(() => {
+    setOpacityDraft(Math.round(settings.opacity * 100));
+  }, [settings.opacity]);
+
+  useEffect(() => {
+    if (formDirty) return;
     setHkInteractive(settings.hotkeyInteractive);
     setHkQuickHide(settings.hotkeyQuickHide);
     setHkQuickDict(settings.hotkeyQuickDict);
     setRotSec(settings.rotationIntervalSec);
-    setRevMin(settings.reviewIntervalMin ?? 12);
+    setRevMin(settings.reviewIntervalMin !== null ? String(settings.reviewIntervalMin) : '');
     setAutoHideSec(settings.reviewAutoHideSec);
     setInteractiveSec(settings.interactiveTimeoutSec);
     setIdleSec(settings.idleThresholdSec);
     setSnoozeMin(settings.snoozeMinutes);
-  }, [settings]);
+  }, [
+    formDirty,
+    settings.hotkeyInteractive,
+    settings.hotkeyQuickHide,
+    settings.hotkeyQuickDict,
+    settings.rotationIntervalSec,
+    settings.reviewIntervalMin,
+    settings.reviewAutoHideSec,
+    settings.interactiveTimeoutSec,
+    settings.idleThresholdSec,
+    settings.snoozeMinutes,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (opacityTimerRef.current !== null) {
+        window.clearTimeout(opacityTimerRef.current);
+      }
+    };
+  }, []);
 
   const applyPatch = async (patch: StudioSettingsPatch, toastMsg?: string) => {
     setSaving(true);
@@ -285,12 +316,12 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
         <section className="rounded-2xl bg-[#121624] border border-white/[0.07] p-5 flex flex-col gap-4">
           <h2 className="text-[14px] font-semibold text-white">Hiển thị & Vị trí</h2>
 
-          {/* Opacity */}
+          {/* Opacity (debounced so dragging does not hammer SQLite on every pixel!) */}
           <div className="flex flex-col gap-1.5">
             <div className="flex justify-between text-[12px]">
               <span className="text-slate-300">Độ trong suốt nền khung</span>
               <span className="font-mono-num text-indigo-300">
-                {Math.round(settings.opacity * 100)}%
+                {opacityDraft}%
               </span>
             </div>
             <input
@@ -298,10 +329,18 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
               min={45}
               max={100}
               step={1}
-              value={Math.round(settings.opacity * 100)}
-              onChange={(e) =>
-                void applyPatch({ opacity: Number(e.target.value) / 100 })
-              }
+              value={opacityDraft}
+              onChange={(e) => {
+                const nextPct = Number(e.target.value);
+                setOpacityDraft(nextPct);
+                if (opacityTimerRef.current !== null) {
+                  window.clearTimeout(opacityTimerRef.current);
+                }
+                opacityTimerRef.current = window.setTimeout(() => {
+                  opacityTimerRef.current = null;
+                  void applyPatch({ opacity: nextPct / 100 });
+                }, 180);
+              }}
               className="w-full accent-indigo-500 cursor-pointer"
             />
           </div>
@@ -438,19 +477,27 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 min={15}
                 max={1800}
                 value={rotSec}
-                onChange={(e) => setRotSec(Number(e.target.value))}
+                onChange={(e) => {
+                  setFormDirty(true);
+                  setRotSec(Number(e.target.value));
+                }}
                 className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white outline-none focus:border-indigo-400"
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-slate-400">Chu kỳ Review (phút dùng máy)</span>
+              <span className="text-slate-400">Chu kỳ Review (phút · trống = theo Mod)</span>
               <input
                 type="number"
                 min={2}
                 max={120}
+                placeholder="Theo Mod (12p)"
                 value={revMin}
-                onChange={(e) => setRevMin(Number(e.target.value))}
-                className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white outline-none focus:border-indigo-400"
+                onChange={(e) => {
+                  setFormDirty(true);
+                  setRevMinDirty(true);
+                  setRevMin(e.target.value);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white placeholder:text-slate-500 outline-none focus:border-indigo-400"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -460,7 +507,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 min={8}
                 max={120}
                 value={autoHideSec}
-                onChange={(e) => setAutoHideSec(Number(e.target.value))}
+                onChange={(e) => {
+                  setFormDirty(true);
+                  setAutoHideSec(Number(e.target.value));
+                }}
                 className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white outline-none focus:border-indigo-400"
               />
             </label>
@@ -471,7 +521,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 min={30}
                 max={600}
                 value={idleSec}
-                onChange={(e) => setIdleSec(Number(e.target.value))}
+                onChange={(e) => {
+                  setFormDirty(true);
+                  setIdleSec(Number(e.target.value));
+                }}
                 className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white outline-none focus:border-indigo-400"
               />
             </label>
@@ -482,7 +535,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 min={5}
                 max={120}
                 value={interactiveSec}
-                onChange={(e) => setInteractiveSec(Number(e.target.value))}
+                onChange={(e) => {
+                  setFormDirty(true);
+                  setInteractiveSec(Number(e.target.value));
+                }}
                 className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white outline-none focus:border-indigo-400"
               />
             </label>
@@ -493,7 +549,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 min={5}
                 max={120}
                 value={snoozeMin}
-                onChange={(e) => setSnoozeMin(Number(e.target.value))}
+                onChange={(e) => {
+                  setFormDirty(true);
+                  setSnoozeMin(Number(e.target.value));
+                }}
                 className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white outline-none focus:border-indigo-400"
               />
             </label>
@@ -510,7 +569,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 <input
                   type="text"
                   value={hkInteractive}
-                  onChange={(e) => setHkInteractive(e.target.value)}
+                  onChange={(e) => {
+                    setFormDirty(true);
+                    setHkInteractive(e.target.value);
+                  }}
                   className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
                 />
               </label>
@@ -519,7 +581,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 <input
                   type="text"
                   value={hkQuickHide}
-                  onChange={(e) => setHkQuickHide(e.target.value)}
+                  onChange={(e) => {
+                    setFormDirty(true);
+                    setHkQuickHide(e.target.value);
+                  }}
                   className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
                 />
               </label>
@@ -528,7 +593,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 <input
                   type="text"
                   value={hkQuickDict}
-                  onChange={(e) => setHkQuickDict(e.target.value)}
+                  onChange={(e) => {
+                    setFormDirty(true);
+                    setHkQuickDict(e.target.value);
+                  }}
                   className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
                 />
               </label>
@@ -544,11 +612,17 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
             <button
               type="button"
               disabled={saving}
-              onClick={() =>
+              onClick={() => {
+                const parsedRev =
+                  revMinDirty && revMin.trim() !== '' && Number.isFinite(Number(revMin))
+                    ? Number(revMin)
+                    : undefined;
+                setFormDirty(false);
+                setRevMinDirty(false);
                 void applyPatch(
                   {
                     rotationIntervalSec: rotSec,
-                    reviewIntervalMin: revMin,
+                    ...(parsedRev !== undefined ? { reviewIntervalMin: parsedRev } : {}),
                     reviewAutoHideSec: autoHideSec,
                     interactiveTimeoutSec: interactiveSec,
                     idleThresholdSec: idleSec,
@@ -558,8 +632,8 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                     hotkeyQuickDict: hkQuickDict,
                   },
                   'Đã lưu cấu hình tần suất & phím tắt',
-                )
-              }
+                );
+              }}
               className="mt-1 self-end px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-[12.5px] font-medium cursor-pointer"
             >
               Lưu tần suất & phím tắt

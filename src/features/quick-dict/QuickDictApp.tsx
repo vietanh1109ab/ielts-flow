@@ -35,18 +35,26 @@ export const QuickDictApp: React.FC = () => {
   const [selected, setSelected] = useState<QuickDictEntryDto | null>(null);
   const [adding, setAdding] = useState(false);
   const [addedWords, setAddedWords] = useState<Record<string, boolean>>({});
+  const [addError, setAddError] = useState<string | null>(null);
 
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState<AiExplanationResponse | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lookupReqIdRef = useRef<number>(0);
+  const aiReqIdRef = useRef<number>(0);
 
   const runLookup = useCallback(async (q: string) => {
+    const reqId = ++lookupReqIdRef.current;
+    aiReqIdRef.current += 1; // Invalidate any in-flight AI explanation from a prior word
+    setAiLoading(false);
     setAiResult(null);
     setAiError(null);
+    setAddError(null);
     try {
       const res = await quickDictLookup(q);
+      if (reqId !== lookupReqIdRef.current) return;
       setData(res);
       if (res.exact) {
         setSelected(res.exact);
@@ -56,6 +64,7 @@ export const QuickDictApp: React.FC = () => {
         setSelected(null);
       }
     } catch (err) {
+      if (reqId !== lookupReqIdRef.current) return;
       console.error('Quick Dict lookup failed:', err);
     }
   }, []);
@@ -100,6 +109,7 @@ export const QuickDictApp: React.FC = () => {
   const handleAdd = async (entry: QuickDictEntryDto) => {
     if (adding) return;
     setAdding(true);
+    setAddError(null);
     try {
       await quickDictAddWord(entry);
       setAddedWords((prev) => ({ ...prev, [entry.headword.toLowerCase()]: true }));
@@ -108,6 +118,8 @@ export const QuickDictApp: React.FC = () => {
           ? { ...cur, inLearningDeck: true }
           : cur,
       );
+    } catch (err) {
+      setAddError(`Không thể thêm từ vào FSRS: ${String(err)}`);
     } finally {
       setAdding(false);
     }
@@ -116,15 +128,20 @@ export const QuickDictApp: React.FC = () => {
   const handleAiExplain = async () => {
     const targetWord = selected?.headword ?? query.trim();
     if (!targetWord || aiLoading) return;
+    const reqId = ++aiReqIdRef.current;
     setAiLoading(true);
     setAiError(null);
     try {
       const resp = await explainWordWithAi(targetWord, selected?.meaningVi);
+      if (reqId !== aiReqIdRef.current) return;
       setAiResult(resp);
     } catch (err) {
+      if (reqId !== aiReqIdRef.current) return;
       setAiError(String(err));
     } finally {
-      setAiLoading(false);
+      if (reqId === aiReqIdRef.current) {
+        setAiLoading(false);
+      }
     }
   };
 
@@ -317,6 +334,11 @@ export const QuickDictApp: React.FC = () => {
               </div>
 
               {/* Optional AI Deep Explanation Box */}
+              {addError && (
+                <div className="p-2.5 rounded-xl bg-rose-500/12 border border-rose-400/30 text-rose-200 text-[11.5px]">
+                  {addError}
+                </div>
+              )}
               {aiError && (
                 <div className="p-2.5 rounded-xl bg-amber-500/12 border border-amber-400/30 text-amber-200 text-[11.5px]">
                   {aiError}

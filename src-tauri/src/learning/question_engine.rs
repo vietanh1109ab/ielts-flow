@@ -953,6 +953,12 @@ pub fn build_adaptive_review_question(
         return Ok(None);
     }
 
+    // Rotate starting candidate in manual Practice/Preview mode so "Đổi câu" always steps cleanly
+    if manual_trigger && candidate_ids.len() > 1 {
+        let rot = review_step % candidate_ids.len();
+        candidate_ids.rotate_left(rot);
+    }
+
     // If caller forced a specific QuestionType (e.g. Tray "Thử 7 dạng câu hỏi"), pick the first
     // candidate that genuinely supports that format instead of silently falling back!
     let mut chosen_card: Option<WordCardDto> = None;

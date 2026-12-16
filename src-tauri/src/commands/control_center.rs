@@ -19,6 +19,7 @@ use crate::commands::{
     sync_windows_and_broadcast, ManagedAppState, ReviewSubmissionResult,
 };
 use crate::db::backup::{create_snapshot_backup, MAX_ROLLING_BACKUPS};
+use crate::db::migrations::run_migrations;
 use crate::db::library_repo::{
     delete_custom_word, export_vocabulary_csv, export_vocabulary_json, get_overview_dashboard,
     import_vocabulary_payload, reset_word_progress, search_vocabulary_library, set_word_ignored,
@@ -246,31 +247,39 @@ pub fn get_practice_question_cmd(
     let conn = db.conn();
 
     if req.scope == "struggling" {
+        let stage_filter = req.stage.as_deref().filter(|s| !s.is_empty() && *s != "all");
+        let topic_filter = req.topic.as_deref().filter(|t| !t.is_empty() && *t != "all");
         let mut stmt = conn
             .prepare(
-                "SELECT word_id FROM user_word_state
-                 WHERE is_ignored = 0
-                   AND (lapses >= 1 OR status = 'relearning' OR (reps >= 1 AND recognition_score < 65.0))
-                 ORDER BY lapses DESC, recognition_score ASC, word_id ASC",
+                "SELECT u.word_id
+                 FROM user_word_state u
+                 JOIN words w ON w.id = u.word_id
+                 WHERE u.is_ignored = 0
+                   AND (u.lapses >= 1 OR u.status = 'relearning' OR (u.reps >= 1 AND u.recognition_score < 65.0))
+                   AND (?1 IS NULL OR w.stage = ?1)
+                   AND (?2 IS NULL OR w.topic = ?2)
+                 ORDER BY u.lapses DESC, u.recognition_score ASC, u.word_id ASC",
             )
             .map_err(|e| e.to_string())?;
         let ids: Vec<i64> = stmt
-            .query_map([], |r| r.get(0))
+            .query_map(rusqlite::params![stage_filter, topic_filter], |r| r.get(0))
             .map_err(|e| e.to_string())?
             .filter_map(|r| r.ok())
             .collect();
-        if !ids.is_empty() {
-            let wid = ids[req.step % ids.len()];
-            if let Some(card) = load_word_card_by_id(conn, wid).map_err(|e| e.to_string())? {
-                let qt = crate::learning::question_engine::choose_adaptive_question_type(
-                    conn, &card, req.step, forced,
-                )
-                .map_err(|e| e.to_string())?;
-                return generate_question_for_word(conn, &card, qt, req.step)
-                    .map(Some)
-                    .map_err(|e| e.to_string());
-            }
+        if ids.is_empty() {
+            return Ok(None);
         }
+        let wid = ids[req.step % ids.len()];
+        if let Some(card) = load_word_card_by_id(conn, wid).map_err(|e| e.to_string())? {
+            let qt = crate::learning::question_engine::choose_adaptive_question_type(
+                conn, &card, req.step, forced,
+            )
+            .map_err(|e| e.to_string())?;
+            return generate_question_for_word(conn, &card, qt, req.step)
+                .map(Some)
+                .map_err(|e| e.to_string());
+        }
+        return Ok(None);
     }
 
     let mut mode: LearningModeConfig = base_mode;
@@ -529,7 +538,8 @@ pub fn list_database_backups_cmd() -> Result<Vec<BackupFileDto>, String> {
 pub fn create_manual_backup_cmd(state: State<'_, ManagedAppState>) -> Result<BackupFileDto, String> {
     let dir = resolve_app_data_dir().join("backups");
     let now = now_epoch_secs();
-    let tag = format!("{}_{}", epoch_to_ymd(now), now % 86_400);
+    // Zero-padded monotonic timestamp guarantees chronological lexicographic sorting & rolling pruning
+    let tag = format!("{}_{:010}", epoch_to_ymd(now), now.max(0));
     let path = {
         let db = state.db.lock().expect("db lock");
         create_snapshot_backup(db.conn(), &dir, "manual", &tag, MAX_ROLLING_BACKUPS)
@@ -553,76 +563,93 @@ pub fn restore_database_backup_cmd(
     state: State<'_, ManagedAppState>,
     filename: String,
 ) -> Result<UiSyncPayload, String> {
-    // Prevent path traversal strictly
-    if filename.contains('/') || filename.contains('\\') || filename.contains("..") || !filename.ends_with(".db") {
+    use std::path::{Component, Path};
+
+    // 1. Strict single-component filename validation (prevents traversal, drive-relative paths & temp files)
+    let path_obj = Path::new(&filename);
+    let mut comps = path_obj.components();
+    let is_single_normal = matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none();
+    if !is_single_normal
+        || filename.contains(':')
+        || filename.contains(".tmp.")
+        || filename.contains(".prev.")
+        || !filename.ends_with(".db")
+    {
         return Err("Tên tệp sao lưu không hợp lệ".to_string());
     }
+
     let data_dir = resolve_app_data_dir();
     let backup_dir = data_dir.join("backups");
+    let canon_dir = std::fs::canonicalize(&backup_dir)
+        .map_err(|_| "Thư mục sao lưu không tồn tại".to_string())?;
     let src = backup_dir.join(&filename);
-    if !src.exists() {
-        return Err("Không tìm thấy tệp sao lưu".to_string());
+    let canon_src = std::fs::canonicalize(&src)
+        .map_err(|_| "Không tìm thấy tệp sao lưu".to_string())?;
+    if !canon_src.starts_with(&canon_dir) {
+        return Err("Đường dẫn sao lưu nằm ngoài thư mục hợp lệ".to_string());
     }
 
-    // 1. Validate backup integrity before touching active DB
-    {
-        let check_conn = Connection::open(&src).map_err(|e| format!("Tệp sao lưu hỏng: {e}"))?;
-        let check: String = check_conn
+    // 2. Stage backup into a temp copy, verify PRAGMA integrity_check AND run forward migrations
+    //    so restoring older schema backups (e.g., pre_migration_v1.db) never downgrades the app!
+    let now = now_epoch_secs();
+    let staging_path = backup_dir.join(format!("restore_staging.{}.{}.tmp", std::process::id(), now));
+    let _ = std::fs::remove_file(&staging_path);
+    std::fs::copy(&canon_src, &staging_path)
+        .map_err(|e| format!("Không thể tạo bản tạm kiểm định: {e}"))?;
+
+    let restore_res = (|| -> Result<AppSettings, String> {
+        let staging_conn =
+            Connection::open(&staging_path).map_err(|e| format!("Tệp sao lưu hỏng: {e}"))?;
+        let check: String = staging_conn
             .query_row("PRAGMA integrity_check", [], |r| r.get(0))
             .map_err(|e| format!("Kiểm tra toàn vẹn thất bại: {e}"))?;
         if check != "ok" {
             return Err(format!("Tệp sao lưu không toàn vẹn: {check}"));
         }
-    }
+        run_migrations(&staging_conn)
+            .map_err(|e| format!("Không thể nâng cấp lược đồ của bản sao lưu: {e}"))?;
 
-    // 2. Create safety pre-restore snapshot, then restore via SQLite online Backup API (safe even with WAL open!)
-    let reloaded_settings = {
+        // 3. Create safety pre-restore snapshot, then restore atomically using SQLite's online
+        //    Backup API directly into the live connection (zero file-handle swap, zero tmp_mem bricking!)
         let mut db = state.db.lock().expect("db lock");
-        let now = now_epoch_secs();
         let _ = create_snapshot_backup(
             db.conn(),
             &backup_dir,
             "pre_restore",
-            &format!("{}_{}", epoch_to_ymd(now), now % 86_400),
+            &format!("{}_{:010}", epoch_to_ymd(now), now.max(0)),
             MAX_ROLLING_BACKUPS,
         );
 
-        let src_conn = Connection::open(&src).map_err(|e| e.to_string())?;
-        // Flush current WAL and open a fresh connection after copying onto live db file cleanly
-        let db_path = data_dir.join("ieltsflow.db");
-        let tmp_mem = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        // Release active file handle before file replacement on Windows!
-        db.replace_connection(tmp_mem);
-        drop(src_conn);
-
-        let _ = std::fs::remove_file(data_dir.join("ieltsflow.db-wal"));
-        let _ = std::fs::remove_file(data_dir.join("ieltsflow.db-shm"));
-        if let Err(copy_err) = std::fs::copy(&src, &db_path) {
-            if let Ok(reopen) = Connection::open(&db_path) {
-                db.replace_connection(reopen);
-            }
-            return Err(format!("Không thể ghi đè DB: {copy_err}"));
+        {
+            let backup = rusqlite::backup::Backup::new(&staging_conn, db.conn_mut())
+                .map_err(|e| format!("Khởi tạo SQLite online restore thất bại: {e}"))?;
+            backup
+                .run_to_completion(100, std::time::Duration::from_millis(5), None)
+                .map_err(|e| format!("Khôi phục dữ liệu SQLite thất bại: {e}"))?;
         }
-
-        let new_conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
-        new_conn
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| e.to_string())?;
-        new_conn
-            .pragma_update(None, "synchronous", "NORMAL")
-            .map_err(|e| e.to_string())?;
-        new_conn
+        db.conn()
             .pragma_update(None, "foreign_keys", "ON")
             .map_err(|e| e.to_string())?;
-        new_conn
-            .pragma_update(None, "busy_timeout", 5000)
-            .map_err(|e| e.to_string())?;
-        let settings = load_settings(&new_conn).map_err(|e| e.to_string())?;
-        db.replace_connection(new_conn);
-        settings
-    };
+        let settings = load_settings(db.conn()).map_err(|e| e.to_string())?;
+        Ok(settings)
+    })();
 
-    *state.settings.lock().expect("settings lock") = reloaded_settings;
+    let _ = std::fs::remove_file(&staging_path);
+    let _ = std::fs::remove_file(format!("{}-wal", staging_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", staging_path.display()));
+
+    let reloaded_settings = restore_res?;
+
+    // 4. Re-sync settings, reset stale runtime history/review session, and re-register hotkeys
+    let hotkey_report = register_global_hotkeys(&app, &reloaded_settings);
+    {
+        *state.settings.lock().expect("settings lock") = reloaded_settings;
+        let mut rt = state.runtime.lock().expect("runtime lock");
+        let _ = rt.close_review_session(false);
+        rt.word_history.clear();
+        rt.word_history_pos = 0;
+        rt.hotkey_warnings = hotkey_report.warnings;
+    }
     refresh_word_for_active_mode(&state);
     Ok(sync_windows_and_broadcast(&app))
 }
@@ -640,7 +667,10 @@ pub fn set_autostart_enabled_cmd(app: AppHandle, enabled: bool) -> Result<bool, 
     } else {
         mgr.disable().map_err(|e| e.to_string())?;
     }
-    Ok(mgr.is_enabled().unwrap_or(enabled))
+    let now_on = mgr.is_enabled().unwrap_or(enabled);
+    crate::tray::set_autostart_cached(now_on);
+    let _ = sync_windows_and_broadcast(&app);
+    Ok(now_on)
 }
 
 #[tauri::command]

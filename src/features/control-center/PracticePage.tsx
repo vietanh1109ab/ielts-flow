@@ -302,7 +302,7 @@ export const PracticePage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => void loadQuestion(step + 1)}
+          onClick={handleNext}
           className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-[12px] text-slate-200 cursor-pointer"
         >
           <RefreshCw className="w-3.5 h-3.5" />

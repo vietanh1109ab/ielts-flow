@@ -1,6 +1,7 @@
 pub mod control_center;
 pub mod phase5;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -37,6 +38,7 @@ use crate::overlay::geometry::{
     PhysicalRect,
 };
 use crate::overlay::state::OverlayRuntimeState;
+use crate::tray::sync_tray_checkmarks;
 use crate::windows_native::monitors::{enumerate_monitors, monitor_id_for_point};
 use crate::windows_native::overlay_style::{
     apply_overlay_window_styles, apply_physical_rect, clear_typing_focus_flag,
@@ -48,6 +50,7 @@ pub const STATE_SYNC_EVENT: &str = "ieltsflow://state-sync";
 pub const VOCAB_WINDOW_LABEL: &str = "vocab-overlay";
 pub const REVIEW_WINDOW_LABEL: &str = "review-overlay";
 const REVIEW_FEEDBACK_HOLD_MS: u64 = 1050;
+static VOCAB_CURRENTLY_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,10 +103,26 @@ fn idle_review_placeholder() -> ReviewQuestionDto {
         word_id: 0,
         question_type: QuestionType::EnToVi,
         question_tier: 0,
-        question_type_label: "ACTIVE RECALL".to_string(),
-        prompt: String::new(),
-        prompt_sub: None,
-        options: Vec::new(),
+        question_type_label: "ACTIVE RECALL · ANH → VIỆT".to_string(),
+        prompt: format!("\"{}\" nghĩa là gì?", fb.lemma),
+        prompt_sub: Some(format!("{} · {}", fb.pos, fb.ipa_uk)),
+        options: vec![
+            crate::overlay::config::ReviewOptionDto {
+                index: 0,
+                label: fb.meaning_vi.clone(),
+                is_correct: true,
+            },
+            crate::overlay::config::ReviewOptionDto {
+                index: 1,
+                label: "Thay thế tạm thời".to_string(),
+                is_correct: false,
+            },
+            crate::overlay::config::ReviewOptionDto {
+                index: 2,
+                label: "Khởi nguồn phát triển".to_string(),
+                is_correct: false,
+            },
+        ],
         example_en: fb.example_en,
         lemma: fb.lemma,
         pos: fb.pos,
@@ -377,11 +396,12 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
     let review_rect = compute_clamped_rect(&payload.settings.review_overlay, &monitors);
     let vocab_visible =
         payload.settings.vocab_overlay.visible && !payload.temporarily_hidden && !snap.smart_hide_vocab;
-    let review_visible =
-        snap.review_visible && !payload.temporarily_hidden && !snap.smart_hide_review;
+    let review_session_open = snap.review_visible;
+    let review_window_visible =
+        review_session_open && !payload.temporarily_hidden && !snap.smart_hide_review;
     let interactive_mode = payload.interactive_mode;
     let typing_focus_active = payload.typing_focus_active;
-    let ephemeral_type = if review_visible && !typing_focus_active && !snap.review_feedback_pending
+    let ephemeral_type = if review_window_visible && !typing_focus_active && !snap.review_feedback_pending
     {
         snap.active_review_type
     } else {
@@ -389,17 +409,21 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
     };
     let review_width = payload.settings.review_overlay.width;
     let review_height = payload.settings.review_overlay.height;
+    let tray_settings = payload.settings.clone();
+    let payload_for_emit = payload.clone();
 
     let app_for_main = app.clone();
     let _ = app.run_on_main_thread(move || {
-        // Sync Vocab Overlay
+        sync_tray_checkmarks(&app_for_main, &tray_settings, interactive_mode);
+        // Sync Vocab Overlay (avoid redundant SetWindowPos/TrySuspend while already hidden!)
         if let Some(win) = app_for_main.get_webview_window(VOCAB_WINDOW_LABEL) {
             let click_through = !interactive_mode;
-            let _ = apply_physical_rect(&win, vocab_rect);
-            let _ = set_click_through(&win, click_through);
             if vocab_visible {
+                VOCAB_CURRENTLY_HIDDEN.store(false, Ordering::SeqCst);
+                let _ = apply_physical_rect(&win, vocab_rect);
+                let _ = set_click_through(&win, click_through);
                 let _ = show_without_focus(&win, click_through);
-            } else {
+            } else if !VOCAB_CURRENTLY_HIDDEN.swap(true, Ordering::SeqCst) {
                 let _ = hide_overlay(&win);
             }
         }
@@ -407,8 +431,11 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
         // Ephemeral Review Hotkeys: strictly scoped to active QuestionType, disabled when hidden/typing/feedback
         sync_ephemeral_review_hotkeys(&app_for_main, ephemeral_type);
 
-        // Sync Review Overlay (Lazy-create on demand, destroy on hide to conserve WebView2 RAM)
-        if review_visible {
+        // Sync Review Overlay:
+        // - Visible when session is open and not suppressed by Smart/Temp Hide
+        // - Soft-hidden (`hide_overlay`) when session is open but temporarily suppressed by Smart/Temp Hide
+        // - Destroyed (`win.destroy()`) ONLY when the session actually ends (conserves WebView2 RAM)
+        if review_window_visible {
             let review_win = match app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
                 Some(existing) => Some(existing),
                 None => WebviewWindowBuilder::new(
@@ -431,10 +458,10 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
                 .ok()
                 .map(|w| {
                     let _ = apply_overlay_window_styles(&w);
-                    // Guard against Alt+F4 or OS close while Review is open/focused!
+                    // Only close session on user-initiated OS close (Alt+F4), NOT programmatic destroy!
                     let close_app = app_for_main.clone();
                     w.on_window_event(move |event| {
-                        if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                        if let WindowEvent::CloseRequested { .. } = event {
                             clear_typing_focus_flag();
                             sync_ephemeral_review_hotkeys(&close_app, None);
                             let managed = close_app.state::<ManagedAppState>();
@@ -455,13 +482,21 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
                     let _ = show_without_focus(&win, false);
                 }
             }
+        } else if review_session_open {
+            if let Some(win) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
+                exit_opt_in_typing_focus(Some(&win), None);
+                let _ = hide_overlay(&win);
+            }
         } else if let Some(win) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
             exit_opt_in_typing_focus(Some(&win), None);
             let _ = win.destroy();
         }
+
+        // Emit state sync AFTER WebView2 Resume()/ShowWindow on the main thread so resumed
+        // overlays never drop the updated word/theme broadcast!
+        let _ = app_for_main.emit(STATE_SYNC_EVENT, &payload_for_emit);
     });
 
-    let _ = app.emit(STATE_SYNC_EVENT, &payload);
     payload
 }
 
@@ -594,16 +629,20 @@ pub fn trigger_snooze_review(app: &AppHandle) -> UiSyncPayload {
         .lock()
         .expect("settings lock")
         .snooze_minutes;
-    let prev_hwnd = {
+    let (already_pending, prev_hwnd) = {
         let mut rt = managed.runtime.lock().expect("runtime lock");
         if rt.review_feedback_pending {
-            // Answer already committed — let feedback animation finish cleanly
-            return build_sync_payload(&managed);
+            // Answer already committed — drop runtime lock BEFORE calling build_sync_payload!
+            (true, None)
+        } else {
+            let prev = rt.close_review_session(false);
+            rt.review_tracker.snooze(snooze_min, now_epoch_secs());
+            (false, prev)
         }
-        let prev = rt.close_review_session(false);
-        rt.review_tracker.snooze(snooze_min, now_epoch_secs());
-        prev
     };
+    if already_pending {
+        return build_sync_payload(&managed);
+    }
     clear_typing_focus_flag();
     if prev_hwnd.is_some() {
         restore_typing_focus_on_main(app, prev_hwnd);
@@ -978,6 +1017,27 @@ pub fn toggle_vocab_pack(
     slug: String,
     enabled: bool,
 ) -> Result<UiSyncPayload, String> {
+    // Keep `learning_mode.active_stages` synchronized whenever a built-in `stage_*` pack toggles!
+    let stage_opt = match slug.as_str() {
+        "stage_foundation" => Some("foundation"),
+        "stage_intermediate" => Some("intermediate"),
+        "stage_academic" => Some("academic"),
+        "stage_advanced" => Some("advanced"),
+        _ => None,
+    };
+    if let Some(st) = stage_opt {
+        {
+            let mut s = state.settings.lock().expect("settings lock");
+            if enabled {
+                if !s.learning_mode.active_stages.iter().any(|x| x == st) {
+                    s.learning_mode.active_stages.push(st.to_string());
+                }
+            } else {
+                s.learning_mode.active_stages.retain(|x| x != st);
+            }
+        }
+        persist_current_settings(&state)?;
+    }
     {
         let db = state.db.lock().expect("db lock");
         set_pack_enabled(db.conn(), &slug, enabled).map_err(|e| e.to_string())?;
@@ -1154,6 +1214,9 @@ pub fn vocab_toggle_favorite(
     state: State<'_, ManagedAppState>,
     word_id: i64,
 ) -> Result<UiSyncPayload, String> {
+    if word_id <= 0 {
+        return Ok(build_sync_payload(&state));
+    }
     {
         let db = state.db.lock().expect("db lock");
         let _ = toggle_word_favorite(db.conn(), word_id).map_err(|e| e.to_string())?;
@@ -1169,6 +1232,9 @@ pub fn vocab_mark_status(
     word_id: i64,
     status: String,
 ) -> Result<UiSyncPayload, String> {
+    if word_id <= 0 {
+        return Ok(build_sync_payload(&state));
+    }
     let now = now_epoch_secs();
     {
         let db = state.db.lock().expect("db lock");
@@ -1287,7 +1353,7 @@ pub fn submit_review_answer(
         _ => infer_implicit_rating(verified_correct, used_hint, latency, question_type.tier()),
     };
 
-    {
+    let db_res = {
         let db = state.db.lock().expect("db lock");
         record_active_review(
             db.conn(),
@@ -1299,7 +1365,12 @@ pub fn submit_review_answer(
             used_hint,
             now,
         )
-        .map_err(|e| e.to_string())?;
+    };
+    if let Err(err) = db_res {
+        // Roll back feedback hold on DB error so Review Overlay never locks up permanently!
+        let mut rt = state.runtime.lock().expect("runtime lock");
+        rt.review_feedback_pending = false;
+        return Err(err.to_string());
     }
 
     let expected_disp = active_question

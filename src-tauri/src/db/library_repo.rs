@@ -288,6 +288,14 @@ pub fn search_vocabulary_library(
     conn: &Connection,
     q: &LibrarySearchQuery,
 ) -> Result<LibrarySearchResponse, DbError> {
+    search_vocabulary_library_with_cap(conn, q, 200)
+}
+
+pub fn search_vocabulary_library_with_cap(
+    conn: &Connection,
+    q: &LibrarySearchQuery,
+    max_limit: usize,
+) -> Result<LibrarySearchResponse, DbError> {
     let mut clauses: Vec<String> = Vec::new();
     let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
 
@@ -361,7 +369,7 @@ pub fn search_vocabulary_library(
         |r| r.get(0),
     )?;
 
-    let limit = q.limit.clamp(1, 200) as i64;
+    let limit = q.limit.clamp(1, max_limit.max(1)) as i64;
     let offset = q.offset as i64;
     let mut row_binds = bind_vals;
     row_binds.push(rusqlite::types::Value::Integer(limit));
@@ -610,9 +618,9 @@ fn csv_escape(field: &str) -> String {
 
 pub fn export_vocabulary_csv(conn: &Connection, q: &LibrarySearchQuery) -> Result<String, DbError> {
     let mut full_q = q.clone();
-    full_q.limit = 5000;
+    full_q.limit = 50_000;
     full_q.offset = 0;
-    let res = search_vocabulary_library(conn, &full_q)?;
+    let res = search_vocabulary_library_with_cap(conn, &full_q, 50_000)?;
 
     let mut out = String::from(
         "lemma,pos,itemType,ipaUk,ipaUs,meaningViShort,exampleEn,collocation,stage,cefrRef,topic,status,isFavorite\n",
@@ -640,9 +648,9 @@ pub fn export_vocabulary_csv(conn: &Connection, q: &LibrarySearchQuery) -> Resul
 
 pub fn export_vocabulary_json(conn: &Connection, q: &LibrarySearchQuery) -> Result<String, DbError> {
     let mut full_q = q.clone();
-    full_q.limit = 5000;
+    full_q.limit = 50_000;
     full_q.offset = 0;
-    let res = search_vocabulary_library(conn, &full_q)?;
+    let res = search_vocabulary_library_with_cap(conn, &full_q, 50_000)?;
     Ok(serde_json::to_string_pretty(&res.items)?)
 }
 
@@ -889,5 +897,13 @@ mod tests {
         )
         .expect("export csv");
         assert!(exported_csv.contains("\"kiến trúc đám mây, mở rộng tốt\""));
+
+        // Regression test: CSV/JSON export MUST NOT silently truncate at 200 rows!
+        let full_csv = export_vocabulary_csv(&conn, &LibrarySearchQuery::default()).expect("full export");
+        assert!(
+            full_csv.lines().count() > 3500,
+            "full CSV export truncated: only {} lines",
+            full_csv.lines().count()
+        );
     }
 }

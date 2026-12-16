@@ -248,7 +248,26 @@ pub fn record_and_apply_placement(
     mode: &mut LearningModeConfig,
     now_epoch: i64,
 ) -> Result<(), DbError> {
-    let stages_json = serde_json::to_string(&summary.recommended_stages)?;
+    // Strictly whitelist stages and clamp daily cap (never blindly trust IPC DTOs!)
+    let mut safe_stages: Vec<String> = summary
+        .recommended_stages
+        .iter()
+        .filter(|s| PLACEMENT_STAGES.contains(&s.as_str()))
+        .cloned()
+        .collect();
+    safe_stages.sort();
+    safe_stages.dedup();
+    if safe_stages.is_empty() {
+        safe_stages = vec!["foundation".to_string(), "intermediate".to_string()];
+    }
+    let safe_cap = summary.recommended_daily_cap.clamp(1, 50);
+    let safe_stage = if PLACEMENT_STAGES.contains(&summary.estimated_stage.as_str()) {
+        summary.estimated_stage.as_str()
+    } else {
+        "intermediate"
+    };
+
+    let stages_json = serde_json::to_string(&safe_stages)?;
     conn.execute(
         "INSERT INTO placement_sessions
             (completed_at_epoch, total_questions, correct_answers, estimated_stage,
@@ -258,16 +277,16 @@ pub fn record_and_apply_placement(
             now_epoch,
             summary.total_questions as i64,
             summary.correct_answers as i64,
-            summary.estimated_stage,
+            safe_stage,
             stages_json,
-            summary.recommended_daily_cap as i64,
+            safe_cap as i64,
             if apply_recommendation { 1 } else { 0 },
         ],
     )?;
 
     if apply_recommendation {
-        mode.active_stages = summary.recommended_stages.clone();
-        mode.daily_new_override = Some(summary.recommended_daily_cap);
+        mode.active_stages = safe_stages;
+        mode.daily_new_override = Some(safe_cap);
         sync_builtin_stage_packs(conn, &mode.active_stages)?;
     }
 

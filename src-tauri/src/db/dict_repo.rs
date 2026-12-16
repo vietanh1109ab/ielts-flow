@@ -367,7 +367,7 @@ pub fn lookup_quick_dictionary(
         let fts_terms: Vec<String> = safe_fts
             .split_whitespace()
             .filter(|t| t.len() >= 2)
-            .map(|t| format!("{t}*"))
+            .map(|t| format!("\"{t}\"*"))
             .collect();
         if !fts_terms.is_empty() {
             let fts_q = fts_terms.join(" ");
@@ -521,9 +521,14 @@ pub fn add_quick_dict_entry_to_learning(
     )?;
 
     conn.execute(
-        "INSERT OR REPLACE INTO user_word_state
+        "INSERT INTO user_word_state
             (word_id, status, due_at_epoch, is_favorite, is_ignored, added_reason)
-         VALUES (?1, 'learning', ?2, 1, 0, 'quick_dict')",
+         VALUES (?1, 'learning', ?2, 1, 0, 'quick_dict')
+         ON CONFLICT(word_id) DO UPDATE SET
+            is_ignored = 0,
+            is_favorite = 1,
+            status = CASE WHEN status = 'unseen' THEN 'learning' ELSE status END,
+            due_at_epoch = CASE WHEN due_at_epoch = 0 OR due_at_epoch > excluded.due_at_epoch THEN excluded.due_at_epoch ELSE due_at_epoch END",
         params![new_id, now_epoch + 300],
     )?;
 
@@ -586,5 +591,9 @@ mod tests {
         let hit = after.exact.expect("exact hit in deck");
         assert_eq!(hit.source, "ielts_deck");
         assert!(hit.in_learning_deck);
+
+        // Regression test: FTS5 reserved keywords (NOT / AND / OR) must not fail lookup
+        let fts_safe = lookup_quick_dictionary(&conn, "NOT OR").expect("quoted fts5 lookup");
+        assert_eq!(fts_safe.query, "NOT OR");
     }
 }

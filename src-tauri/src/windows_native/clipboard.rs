@@ -33,12 +33,21 @@ pub fn sanitize_clipboard_lookup(raw: &str) -> Option<String> {
 pub fn read_clipboard_text_local() -> Option<String> {
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
     const CF_UNICODETEXT: u32 = 13;
 
     unsafe {
-        if OpenClipboard(None).is_err() {
+        // Brief retry loop in case another app just finished Ctrl+C and holds clipboard for a few ms
+        let mut opened = false;
+        for _ in 0..3 {
+            if OpenClipboard(None).is_ok() {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        if !opened {
             return None;
         }
         let result = (|| -> Option<String> {
@@ -47,13 +56,16 @@ pub fn read_clipboard_text_local() -> Option<String> {
                 return None;
             }
             let hglobal = HGLOBAL(handle.0);
+            let max_units = (GlobalSize(hglobal) / 2).min(512);
+            if max_units == 0 {
+                return None;
+            }
             let ptr = GlobalLock(hglobal) as *const u16;
             if ptr.is_null() {
                 return None;
             }
             let mut len = 0usize;
-            // Bounded read (max 512 UTF-16 code units) so huge clipboard payloads never stall lookup
-            while len < 512 && *ptr.add(len) != 0 {
+            while len < max_units && *ptr.add(len) != 0 {
                 len += 1;
             }
             let slice = std::slice::from_raw_parts(ptr, len);

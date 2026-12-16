@@ -1,6 +1,9 @@
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::commands::control_center::open_control_center_window;
@@ -16,19 +19,77 @@ use crate::learning::modes::{ContentFocusMode, StudyIntensity};
 use crate::learning::question_engine::QuestionType;
 use crate::overlay::config::{AppSettings, FrameTheme, VocabDisplayMode};
 
+struct TrayCheckHandles {
+    toggle_vocab: CheckMenuItem<Wry>,
+    toggle_interactive: CheckMenuItem<Wry>,
+    lock_all: CheckMenuItem<Wry>,
+    autostart: CheckMenuItem<Wry>,
+    themes: Vec<(FrameTheme, CheckMenuItem<Wry>)>,
+    modes: Vec<(VocabDisplayMode, CheckMenuItem<Wry>)>,
+    focuses: Vec<(ContentFocusMode, CheckMenuItem<Wry>)>,
+    intensities: Vec<(StudyIntensity, CheckMenuItem<Wry>)>,
+}
+
+static TRAY_CHECKS: OnceLock<Mutex<TrayCheckHandles>> = OnceLock::new();
+static AUTOSTART_CACHED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_autostart_cached(enabled: bool) {
+    AUTOSTART_CACHED.store(enabled, Ordering::SeqCst);
+}
+
+pub fn sync_tray_checkmarks(_app: &AppHandle, settings: &AppSettings, interactive_mode: bool) {
+    let Some(lock) = TRAY_CHECKS.get() else {
+        return;
+    };
+    let Ok(h) = lock.lock() else {
+        return;
+    };
+    let _ = h.toggle_vocab.set_checked(settings.vocab_overlay.visible);
+    let _ = h.toggle_interactive.set_checked(interactive_mode);
+    let _ = h.lock_all.set_checked(settings.vocab_overlay.position_locked);
+    let _ = h
+        .autostart
+        .set_checked(AUTOSTART_CACHED.load(Ordering::SeqCst));
+    for (t, item) in &h.themes {
+        let _ = item.set_checked(*t == settings.theme);
+    }
+    for (m, item) in &h.modes {
+        let _ = item.set_checked(*m == settings.vocab_mode);
+    }
+    for (f, item) in &h.focuses {
+        let _ = item.set_checked(*f == settings.learning_mode.content_focus);
+    }
+    for (i, item) in &h.intensities {
+        let _ = item.set_checked(*i == settings.learning_mode.intensity);
+    }
+}
+
 pub fn setup_system_tray(
     app: &AppHandle,
     hotkey_report: &HotkeyRegistrationReport,
 ) -> tauri::Result<()> {
+    let (settings, autostart_on) = {
+        let managed = app.state::<ManagedAppState>();
+        let s = managed.settings.lock().expect("settings lock").clone();
+        let auto = app.autolaunch().is_enabled().unwrap_or(false);
+        AUTOSTART_CACHED.store(auto, Ordering::SeqCst);
+        (s, auto)
+    };
+
     let interactive_label = if hotkey_report.interactive_ok {
-        "Interactive Mode (Alt+Shift+I)"
+        format!("Interactive Mode ({})", settings.hotkey_interactive)
     } else {
-        "Interactive Mode (Phím tắt bận — dùng Tray)"
+        "Interactive Mode (Phím tắt bận — dùng Tray)".to_string()
     };
     let hide_label = if hotkey_report.quick_hide_ok {
-        "Tạm ẩn / Hiện ngay (Alt+Shift+H)"
+        format!("Tạm ẩn / Hiện ngay ({})", settings.hotkey_quick_hide)
     } else {
-        "Tạm ẩn / Hiện ngay (Phím tắt bận — dùng Tray)"
+        "Tạm ẩn / Hiện ngay (Phím tắt bận — dùng Tray)".to_string()
+    };
+    let quick_dict_label = if hotkey_report.quick_dict_ok {
+        format!("Tra từ nhanh Offline ({})", settings.hotkey_quick_dict)
+    } else {
+        "Tra từ nhanh Offline (Quick Dictionary)".to_string()
     };
 
     let open_cc = MenuItem::with_id(
@@ -38,11 +99,6 @@ pub fn setup_system_tray(
         true,
         None::<&str>,
     )?;
-    let quick_dict_label = if hotkey_report.quick_dict_ok {
-        "Tra từ nhanh Offline (Alt+Shift+D)"
-    } else {
-        "Tra từ nhanh Offline (Quick Dictionary)"
-    };
     let open_quick_dict = MenuItem::with_id(
         app,
         "open_quick_dict",
@@ -58,8 +114,15 @@ pub fn setup_system_tray(
         None::<&str>,
     )?;
     let cc_sep = PredefinedMenuItem::separator(app)?;
-    let toggle_vocab =
-        MenuItem::with_id(app, "toggle_vocab", "Bật/Tắt Vocabulary Overlay", true, None::<&str>)?;
+
+    let toggle_vocab = CheckMenuItem::with_id(
+        app,
+        "toggle_vocab",
+        "Hiện Vocabulary Overlay",
+        true,
+        settings.vocab_overlay.visible,
+        None::<&str>,
+    )?;
     let preview_review = MenuItem::with_id(
         app,
         "toggle_review",
@@ -80,8 +143,14 @@ pub fn setup_system_tray(
         true,
         &[&rev_q1, &rev_q2, &rev_q3, &rev_q4, &rev_q5, &rev_q6, &rev_q7],
     )?;
-    let toggle_interactive =
-        MenuItem::with_id(app, "toggle_interactive", interactive_label, true, None::<&str>)?;
+    let toggle_interactive = CheckMenuItem::with_id(
+        app,
+        "toggle_interactive",
+        interactive_label,
+        true,
+        false,
+        None::<&str>,
+    )?;
 
     let hide_toggle = MenuItem::with_id(app, "hide_toggle", hide_label, true, None::<&str>)?;
     let hide_15m = MenuItem::with_id(app, "hide_15m", "Tạm ẩn 15 phút", true, None::<&str>)?;
@@ -109,48 +178,71 @@ pub fn setup_system_tray(
         ],
     )?;
 
-    let theme_e = MenuItem::with_id(
+    let theme_e = CheckMenuItem::with_id(
         app,
         "theme_chibi_fox_bubble",
-        "★ E · Chibi Fox Speech Bubble (Phi chữ nhật)",
+        "E · Chibi Fox Speech Bubble (Phi chữ nhật)",
         true,
+        settings.theme == FrameTheme::ChibiFoxBubble,
         None::<&str>,
     )?;
-    let theme_f = MenuItem::with_id(
+    let theme_f = CheckMenuItem::with_id(
         app,
         "theme_chamfer_hud",
-        "★ F · Chamfered Sci-Fi HUD (Vát góc 45°)",
+        "F · Chamfered Sci-Fi HUD (Vát góc 45°)",
         true,
+        settings.theme == FrameTheme::ChamferHud,
         None::<&str>,
     )?;
-    let theme_g = MenuItem::with_id(
+    let theme_g = CheckMenuItem::with_id(
         app,
         "theme_frosted_cloud",
-        "★ G · Frosted Cloud & Moon (Đám mây)",
+        "G · Frosted Cloud & Moon (Đám mây)",
         true,
+        settings.theme == FrameTheme::FrostedCloud,
         None::<&str>,
     )?;
-    let theme_h = MenuItem::with_id(
+    let theme_h = CheckMenuItem::with_id(
         app,
         "theme_ribbon_bookmark",
-        "★ H · Swallowtail Ribbon (Ruy-băng mép)",
+        "H · Swallowtail Ribbon (Ruy-băng mép)",
         true,
+        settings.theme == FrameTheme::RibbonBookmark,
         None::<&str>,
     )?;
     let theme_sep = PredefinedMenuItem::separator(app)?;
-    let theme_a = MenuItem::with_id(
+    let theme_a = CheckMenuItem::with_id(
         app,
         "theme_obsidian",
         "A · Obsidian Glass (Minimal)",
         true,
+        settings.theme == FrameTheme::ObsidianGlass,
         None::<&str>,
     )?;
-    let theme_b =
-        MenuItem::with_id(app, "theme_chibi_owl", "B · Chibi Owl Buddy", true, None::<&str>)?;
-    let theme_c =
-        MenuItem::with_id(app, "theme_capsule", "C · Dynamic Capsule", true, None::<&str>)?;
-    let theme_d =
-        MenuItem::with_id(app, "theme_chibi_cat", "D · Cozy Chibi Cat", true, None::<&str>)?;
+    let theme_b = CheckMenuItem::with_id(
+        app,
+        "theme_chibi_owl",
+        "B · Chibi Owl Buddy",
+        true,
+        settings.theme == FrameTheme::ChibiOwl,
+        None::<&str>,
+    )?;
+    let theme_c = CheckMenuItem::with_id(
+        app,
+        "theme_capsule",
+        "C · Dynamic Capsule",
+        true,
+        settings.theme == FrameTheme::DynamicCapsule,
+        None::<&str>,
+    )?;
+    let theme_d = CheckMenuItem::with_id(
+        app,
+        "theme_chibi_cat",
+        "D · Cozy Chibi Cat",
+        true,
+        settings.theme == FrameTheme::CozyChibiCat,
+        None::<&str>,
+    )?;
     let theme_submenu = Submenu::with_items(
         app,
         "Phong cách Khung (8 mẫu)",
@@ -168,19 +260,28 @@ pub fn setup_system_tray(
         ],
     )?;
 
-    let mode_micro = MenuItem::with_id(app, "mode_micro", "Micro (Từ + Nghĩa)", true, None::<&str>)?;
-    let mode_compact = MenuItem::with_id(
+    let mode_micro = CheckMenuItem::with_id(
+        app,
+        "mode_micro",
+        "Micro (Từ + Nghĩa)",
+        true,
+        settings.vocab_mode == VocabDisplayMode::Micro,
+        None::<&str>,
+    )?;
+    let mode_compact = CheckMenuItem::with_id(
         app,
         "mode_compact",
         "Compact (Từ + IPA + Ví dụ)",
         true,
+        settings.vocab_mode == VocabDisplayMode::Compact,
         None::<&str>,
     )?;
-    let mode_full = MenuItem::with_id(
+    let mode_full = CheckMenuItem::with_id(
         app,
         "mode_full",
         "Full (Đầy đủ + Collocation)",
         true,
+        settings.vocab_mode == VocabDisplayMode::Full,
         None::<&str>,
     )?;
     let mode_submenu = Submenu::with_items(
@@ -190,100 +291,83 @@ pub fn setup_system_tray(
         &[&mode_micro, &mode_compact, &mode_full],
     )?;
 
-    // Learning Mode ("Mod") selector: Content Focus + Study Intensity + Stage Filter
-    let lm_mixed = MenuItem::with_id(
+    let lm_mixed = CheckMenuItem::with_id(
         app,
         "lm_content_mixed",
-        "★ Trộn Từ + Cụm từ (60/40 IELTS)",
+        "Trộn Từ + Cụm từ (60/40 IELTS)",
         true,
+        settings.learning_mode.content_focus == ContentFocusMode::MixedIelts,
         None::<&str>,
     )?;
-    let lm_words = MenuItem::with_id(
+    let lm_words = CheckMenuItem::with_id(
         app,
         "lm_content_words",
         "Chỉ Từ đơn (Words Only)",
         true,
+        settings.learning_mode.content_focus == ContentFocusMode::WordsOnly,
         None::<&str>,
     )?;
-    let lm_phrases = MenuItem::with_id(
+    let lm_phrases = CheckMenuItem::with_id(
         app,
         "lm_content_phrases",
         "Chuyên Cụm từ & Collocation",
         true,
+        settings.learning_mode.content_focus == ContentFocusMode::PhrasesAndChunks,
         None::<&str>,
     )?;
     let lm_sep1 = PredefinedMenuItem::separator(app)?;
-    let lm_chill = MenuItem::with_id(
+    let lm_chill = CheckMenuItem::with_id(
         app,
         "lm_int_chill",
         "Cường độ: Chill (6 mục mới/ngày)",
         true,
+        settings.learning_mode.intensity == StudyIntensity::AmbientChill,
         None::<&str>,
     )?;
-    let lm_balanced = MenuItem::with_id(
+    let lm_balanced = CheckMenuItem::with_id(
         app,
         "lm_int_balanced",
-        "★ Cường độ: Balanced IELTS (12 mục/ngày)",
+        "Cường độ: Balanced IELTS (12 mục/ngày)",
         true,
+        settings.learning_mode.intensity == StudyIntensity::BalancedIelts,
         None::<&str>,
     )?;
-    let lm_intensive = MenuItem::with_id(
+    let lm_intensive = CheckMenuItem::with_id(
         app,
         "lm_int_intensive",
         "Cường độ: Intensive Sprint (25 mục/ngày)",
         true,
+        settings.learning_mode.intensity == StudyIntensity::IntensiveSprint,
         None::<&str>,
     )?;
-    let lm_review = MenuItem::with_id(
+    let lm_review = CheckMenuItem::with_id(
         app,
         "lm_int_review",
         "Cường độ: Chỉ ôn tập (Review Only)",
         true,
+        settings.learning_mode.intensity == StudyIntensity::ReviewOnly,
         None::<&str>,
     )?;
-    let lm_passive = MenuItem::with_id(
+    let lm_passive = CheckMenuItem::with_id(
         app,
         "lm_int_passive",
         "Cường độ: Chỉ hiển thị thụ động",
         true,
+        settings.learning_mode.intensity == StudyIntensity::PassiveOnly,
         None::<&str>,
     )?;
     let lm_sep2 = PredefinedMenuItem::separator(app)?;
     let lm_stage_all = MenuItem::with_id(
         app,
         "lm_stage_all",
-        "★ Full lộ trình (Stage 1→4 · 3,800+ mục)",
+        "Full lộ trình (Stage 1→4 · 3,800+ mục)",
         true,
         None::<&str>,
     )?;
-    let lm_stage_1 = MenuItem::with_id(
-        app,
-        "lm_stage_foundation",
-        "Chỉ Stage 1 · Foundation (A1–A2)",
-        true,
-        None::<&str>,
-    )?;
-    let lm_stage_2 = MenuItem::with_id(
-        app,
-        "lm_stage_intermediate",
-        "Chỉ Stage 2 · Intermediate (B1–B2)",
-        true,
-        None::<&str>,
-    )?;
-    let lm_stage_3 = MenuItem::with_id(
-        app,
-        "lm_stage_academic",
-        "Chỉ Stage 3 · Academic (B2–C1)",
-        true,
-        None::<&str>,
-    )?;
-    let lm_stage_4 = MenuItem::with_id(
-        app,
-        "lm_stage_advanced",
-        "Chỉ Stage 4 · Advanced (C1–C2)",
-        true,
-        None::<&str>,
-    )?;
+    let lm_stage_1 = MenuItem::with_id(app, "lm_stage_foundation", "Chỉ Stage 1 · Foundation (A1–A2)", true, None::<&str>)?;
+    let lm_stage_2 = MenuItem::with_id(app, "lm_stage_intermediate", "Chỉ Stage 2 · Intermediate (B1–B2)", true, None::<&str>)?;
+    let lm_stage_3 = MenuItem::with_id(app, "lm_stage_academic", "Chỉ Stage 3 · Academic (B2–C1)", true, None::<&str>)?;
+    let lm_stage_4 = MenuItem::with_id(app, "lm_stage_advanced", "Chỉ Stage 4 · Advanced (C1–C2)", true, None::<&str>)?;
     let learning_mode_submenu = Submenu::with_items(
         app,
         "Chế độ học (Mod & Lộ trình)",
@@ -307,8 +391,14 @@ pub fn setup_system_tray(
         ],
     )?;
 
-    let lock_all =
-        MenuItem::with_id(app, "toggle_lock_all", "Khóa / Mở khóa vị trí", true, None::<&str>)?;
+    let lock_all = CheckMenuItem::with_id(
+        app,
+        "toggle_lock_all",
+        "Khóa vị trí 2 khung",
+        true,
+        settings.vocab_overlay.position_locked,
+        None::<&str>,
+    )?;
     let reset_pos = MenuItem::with_id(
         app,
         "reset_positions",
@@ -316,11 +406,12 @@ pub fn setup_system_tray(
         true,
         None::<&str>,
     )?;
-    let autostart_item = MenuItem::with_id(
+    let autostart_item = CheckMenuItem::with_id(
         app,
         "toggle_autostart",
-        "Bật/Tắt Tự khởi động cùng Windows",
+        "Tự khởi động cùng Windows",
         true,
+        autostart_on,
         None::<&str>,
     )?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -349,6 +440,40 @@ pub fn setup_system_tray(
             &quit,
         ],
     )?;
+
+    let _ = TRAY_CHECKS.set(Mutex::new(TrayCheckHandles {
+        toggle_vocab,
+        toggle_interactive,
+        lock_all,
+        autostart: autostart_item,
+        themes: vec![
+            (FrameTheme::ChibiFoxBubble, theme_e),
+            (FrameTheme::ChamferHud, theme_f),
+            (FrameTheme::FrostedCloud, theme_g),
+            (FrameTheme::RibbonBookmark, theme_h),
+            (FrameTheme::ObsidianGlass, theme_a),
+            (FrameTheme::ChibiOwl, theme_b),
+            (FrameTheme::DynamicCapsule, theme_c),
+            (FrameTheme::CozyChibiCat, theme_d),
+        ],
+        modes: vec![
+            (VocabDisplayMode::Micro, mode_micro),
+            (VocabDisplayMode::Compact, mode_compact),
+            (VocabDisplayMode::Full, mode_full),
+        ],
+        focuses: vec![
+            (ContentFocusMode::MixedIelts, lm_mixed),
+            (ContentFocusMode::WordsOnly, lm_words),
+            (ContentFocusMode::PhrasesAndChunks, lm_phrases),
+        ],
+        intensities: vec![
+            (StudyIntensity::AmbientChill, lm_chill),
+            (StudyIntensity::BalancedIelts, lm_balanced),
+            (StudyIntensity::IntensiveSprint, lm_intensive),
+            (StudyIntensity::ReviewOnly, lm_review),
+            (StudyIntensity::PassiveOnly, lm_passive),
+        ],
+    }));
 
     let tooltip = if hotkey_report.warnings.is_empty() {
         "IELTS Flow — Ambient Vocabulary"
@@ -385,7 +510,6 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
             open_control_center_window(app, Some("overview&placement=1".to_string()));
         }
         "toggle_vocab" => {
-            // Strict lock order: settings -> runtime
             {
                 let mut s = managed.settings.lock().expect("settings lock");
                 let mut rt = managed.runtime.lock().expect("runtime lock");
@@ -611,6 +735,9 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
             } else {
                 let _ = mgr.enable();
             }
+            let now_on = mgr.is_enabled().unwrap_or(false);
+            AUTOSTART_CACHED.store(now_on, Ordering::SeqCst);
+            let _ = sync_windows_and_broadcast(app);
         }
         "quit" => {
             app.exit(0);

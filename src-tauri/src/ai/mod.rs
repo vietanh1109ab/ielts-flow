@@ -2,13 +2,25 @@
 //!
 //! Security & Privacy Guarantees:
 //!   - API Key is stored ONLY in Windows Credential Manager via `keyring` (NEVER in SQLite or JSON!).
+//!   - Strict URL parsing rejects plain-HTTP remote endpoints (including host-prefix tricks like
+//!     `http://localhost.evil.com` or userinfo tricks `http://localhost@evil.com`) and disables
+//!     HTTP redirects so HTTPS->HTTP downgrade cannot leak the Bearer token.
 //!   - NEVER called automatically on clipboard copy, hover, or word rotation; ONLY invoked when
-//!     the user explicitly clicks "Giải thích sâu bằng AI" in Quick Dictionary or Control Center.
+//!     the user explicitly clicks "Giải thích sâu bằng AI".
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 const KEYRING_SERVICE: &str = "ielts-flow";
 const KEYRING_USER: &str = "openai_api_key";
+
+static AI_KEY_CACHED: OnceLock<AtomicBool> = OnceLock::new();
+
+fn key_cache() -> &'static AtomicBool {
+    AI_KEY_CACHED.get_or_init(|| AtomicBool::new(read_api_key_secure().is_some()))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -46,7 +58,9 @@ pub fn save_api_key_secure(api_key: &str) -> Result<(), String> {
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     entry
         .set_password(trimmed)
-        .map_err(|e| format!("Không lưu được API key vào Windows Credential Manager: {e}"))
+        .map_err(|e| format!("Không lưu được API key vào Windows Credential Manager: {e}"))?;
+    key_cache().store(true, Ordering::SeqCst);
+    Ok(())
 }
 
 pub fn read_api_key_secure() -> Option<String> {
@@ -58,38 +72,75 @@ pub fn read_api_key_secure() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Fast lock-free cached check used by UI state sync (avoids `CredReadW` on every broadcast).
 pub fn has_api_key_secure() -> bool {
-    read_api_key_secure().is_some()
+    key_cache().load(Ordering::SeqCst)
 }
 
 pub fn delete_api_key_secure() -> Result<(), String> {
     let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(keyring::Error::NoEntry) => {
+            key_cache().store(false, Ordering::SeqCst);
+            Ok(())
+        }
         Err(e) => Err(format!("Không xóa được API key: {e}")),
     }
 }
 
-pub fn build_chat_completions_url(base_url: &str) -> Result<String, String> {
+pub struct ValidatedAiEndpoint {
+    pub url: String,
+    pub is_loopback: bool,
+}
+
+/// Strictly parses `base_url` with `reqwest::Url::parse`:
+/// - Permits `https://` to any valid host without credentials in URL
+/// - Permits `http://` ONLY to exact loopback hosts (`localhost`, `127.0.0.1`, `[::1]`) with no userinfo
+pub fn validate_and_build_chat_url(base_url: &str) -> Result<ValidatedAiEndpoint, String> {
     let trimmed = base_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return Err("Base URL của AI API không được để trống.".to_string());
     }
-    if !(trimmed.starts_with("https://")
-        || trimmed.starts_with("http://localhost")
-        || trimmed.starts_with("http://127.0.0.1"))
-    {
-        return Err(
-            "Chỉ chấp nhận HTTPS hoặc localhost/127.0.0.1 (ví dụ Ollama / LM Studio) để bảo vệ API key."
-                .to_string(),
-        );
+
+    let mut parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| format!("Base URL không hợp lệ: {e}"))?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Base URL không được chứa thông tin đăng nhập (user@host).".to_string());
     }
-    if trimmed.ends_with("/chat/completions") {
-        Ok(trimmed.to_string())
-    } else {
-        Ok(format!("{trimmed}/chat/completions"))
+
+    let host = parsed
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .ok_or_else(|| "Base URL thiếu tên miền (host).".to_string())?;
+
+    let is_loopback = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback => {}
+        _ => {
+            return Err(
+                "Chỉ chấp nhận HTTPS hoặc loopback cục bộ (localhost / 127.0.0.1 / [::1]) để bảo vệ API key."
+                    .to_string(),
+            );
+        }
     }
+
+    let path = parsed.path().trim_end_matches('/');
+    if !path.ends_with("/chat/completions") {
+        let new_path = if path.is_empty() {
+            "/chat/completions".to_string()
+        } else {
+            format!("{path}/chat/completions")
+        };
+        parsed.set_path(&new_path);
+    }
+
+    Ok(ValidatedAiEndpoint {
+        url: parsed.to_string(),
+        is_loopback,
+    })
 }
 
 pub async fn explain_word_with_ai(
@@ -108,10 +159,9 @@ pub async fn explain_word_with_ai(
         return Err("Từ cần giải thích không hợp lệ.".to_string());
     }
 
-    let endpoint = build_chat_completions_url(&cfg.base_url)?;
-    let is_local = endpoint.starts_with("http://localhost") || endpoint.starts_with("http://127.0.0.1");
+    let endpoint = validate_and_build_chat_url(&cfg.base_url)?;
     let api_key = read_api_key_secure();
-    if api_key.is_none() && !is_local {
+    if api_key.is_none() && !endpoint.is_loopback {
         return Err(
             "Chưa lưu API Key trong Windows Credential Manager (Settings -> AI API).".to_string(),
         );
@@ -141,12 +191,14 @@ pub async fn explain_word_with_ai(
         ]
     });
 
+    // Disable redirects strictly so a malicious/misconfigured endpoint cannot downgrade HTTPS -> HTTP
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(25))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    let mut req = client.post(&endpoint).json(&body);
+    let mut req = client.post(&endpoint.url).json(&body);
     if let Some(key) = api_key {
         req = req.bearer_auth(key);
     }
@@ -185,27 +237,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_ai_url_validation_allows_https_and_localhost_only() {
-        assert_eq!(
-            build_chat_completions_url("https://api.openai.com/v1").unwrap(),
-            "https://api.openai.com/v1/chat/completions"
-        );
-        assert_eq!(
-            build_chat_completions_url("http://localhost:11434/v1/").unwrap(),
-            "http://localhost:11434/v1/chat/completions"
-        );
-        assert_eq!(
-            build_chat_completions_url("https://openrouter.ai/api/v1/chat/completions").unwrap(),
-            "https://openrouter.ai/api/v1/chat/completions"
-        );
-        // Plain HTTP remote endpoint must be rejected to protect API key in transit
-        assert!(build_chat_completions_url("http://evil.example.com/v1").is_err());
-        assert!(build_chat_completions_url("   ").is_err());
+    fn test_ai_url_validation_blocks_prefix_and_userinfo_bypasses() {
+        let ok1 = validate_and_build_chat_url("https://api.openai.com/v1").unwrap();
+        assert_eq!(ok1.url, "https://api.openai.com/v1/chat/completions");
+        assert!(!ok1.is_loopback);
+
+        let ok2 = validate_and_build_chat_url("http://localhost:11434/v1/").unwrap();
+        assert_eq!(ok2.url, "http://localhost:11434/v1/chat/completions");
+        assert!(ok2.is_loopback);
+
+        let ok3 = validate_and_build_chat_url("http://127.0.0.1:1234/v1").unwrap();
+        assert!(ok3.is_loopback);
+
+        let ok4 = validate_and_build_chat_url("https://openrouter.ai/api/v1/chat/completions").unwrap();
+        assert_eq!(ok4.url, "https://openrouter.ai/api/v1/chat/completions");
+
+        // Must reject plain HTTP remote hosts, prefix tricks, and userinfo tricks!
+        assert!(validate_and_build_chat_url("http://evil.example.com/v1").is_err());
+        assert!(validate_and_build_chat_url("http://localhost.evil.com/v1").is_err());
+        assert!(validate_and_build_chat_url("http://127.0.0.1.nip.io/v1").is_err());
+        assert!(validate_and_build_chat_url("http://localhost@evil.com/v1").is_err());
+        assert!(validate_and_build_chat_url("https://user:pass@api.openai.com/v1").is_err());
+        assert!(validate_and_build_chat_url("   ").is_err());
     }
 
     #[tokio::test]
     async fn test_explain_word_rejects_when_disabled() {
-        let cfg = AiConfig::default(); // enabled = false
+        let cfg = AiConfig::default();
         let err = explain_word_with_ai(&cfg, "significant", None)
             .await
             .unwrap_err();
