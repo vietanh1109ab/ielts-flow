@@ -124,11 +124,13 @@ export async function resizeOverlayBy(
   label: 'vocab-overlay' | 'review-overlay',
   deltaWidth: number,
   deltaHeight: number,
+  persist = true,
 ): Promise<UiSyncPayload> {
   return invoke<UiSyncPayload>('resize_overlay_by', {
     label,
     deltaWidth,
     deltaHeight,
+    persist,
   });
 }
 

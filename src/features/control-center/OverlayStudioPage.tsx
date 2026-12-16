@@ -57,9 +57,13 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
 
   // Local draft fields with dirty tracking so ambient word rotation NEVER wipes in-progress edits!
   const [opacityDraft, setOpacityDraft] = useState(Math.round(settings.opacity * 100));
+  const [borderOpacityDraft, setBorderOpacityDraft] = useState(
+    Math.round((settings.borderOpacity ?? 0) * 100),
+  );
   const [widthDraft, setWidthDraft] = useState(Math.round(settings.vocabOverlay.width));
   const [heightDraft, setHeightDraft] = useState(Math.round(settings.vocabOverlay.height));
   const opacityTimerRef = useRef<number | null>(null);
+  const borderTimerRef = useRef<number | null>(null);
   const sizeTimerRef = useRef<number | null>(null);
   const [formDirty, setFormDirty] = useState(false);
   const [revMinDirty, setRevMinDirty] = useState(false);
@@ -79,6 +83,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
   useEffect(() => {
     setOpacityDraft(Math.round(settings.opacity * 100));
   }, [settings.opacity]);
+
+  useEffect(() => {
+    setBorderOpacityDraft(Math.round((settings.borderOpacity ?? 0) * 100));
+  }, [settings.borderOpacity]);
 
   useEffect(() => {
     setWidthDraft(Math.round(settings.vocabOverlay.width));
@@ -113,6 +121,9 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
     return () => {
       if (opacityTimerRef.current !== null) {
         window.clearTimeout(opacityTimerRef.current);
+      }
+      if (borderTimerRef.current !== null) {
+        window.clearTimeout(borderTimerRef.current);
       }
       if (sizeTimerRef.current !== null) {
         window.clearTimeout(sizeTimerRef.current);
@@ -161,7 +172,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
         <div className="px-4 py-2 bg-[#141827] border-b border-white/[0.07] flex items-center justify-between text-[11.5px] text-slate-400">
           <span>Live Preview — 1 khung duy nhất (tự chuyển sang Trắc nghiệm khi đến lượt)</span>
           <span className="font-mono text-slate-300">
-            Nền: {opacityDraft === 0 ? 'Trong suốt 100%' : `${opacityDraft}%`} · Cỡ: {widthDraft}×{heightDraft}px
+            Nền thẻ: {opacityDraft}% · Viền: {borderOpacityDraft === 0 ? 'Trong suốt 100%' : `${borderOpacityDraft}%`} · Cỡ: {widthDraft}×{heightDraft}px
           </span>
         </div>
 
@@ -189,6 +200,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 theme={settings.theme}
                 colorScheme={settings.colorScheme}
                 opacity={opacityDraft / 100}
+                borderOpacity={borderOpacityDraft / 100}
                 interactive={false}
                 positionLocked={true}
                 previewOnly={true}
@@ -200,24 +212,24 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 <div className={`flex flex-col justify-between h-full ${settings.theme === 'frosted_cloud' ? 'text-center items-center' : 'text-left'}`}>
                   <div>
                     <div className={`flex items-baseline gap-1.5 flex-wrap ${settings.theme === 'frosted_cloud' ? 'justify-center' : ''}`}>
-                      <span className="text-[16px] font-bold overlay-text-crisp">
+                      <span className={`text-[16px] font-semibold ${settings.colorScheme === 'light' ? 'text-slate-900' : 'text-slate-50'}`}>
                         {currentWord.lemma}
                       </span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/40 text-indigo-100 shrink-0">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-400/18 text-indigo-200 shrink-0">
                         {currentWord.pos}
                       </span>
                     </div>
                     {settings.vocabMode !== 'micro' && currentWord.ipaUk && (
-                      <div className="text-[11px] font-mono overlay-text-sub mt-0.5">
+                      <div className="text-[11px] font-ipa text-sky-300/85 mt-0.5">
                         {currentWord.ipaUk}
                       </div>
                     )}
-                    <div className="text-[13px] font-semibold overlay-text-meaning mt-0.5 line-clamp-1">
+                    <div className="text-[13px] font-medium text-emerald-200/95 mt-0.5 line-clamp-1">
                       {currentWord.meaningVi}
                     </div>
                   </div>
                   {settings.vocabMode !== 'micro' && currentWord.exampleEn && (
-                    <div className="text-[11px] overlay-text-sub italic line-clamp-2">
+                    <div className="text-[11px] text-slate-400 italic line-clamp-2">
                       {currentWord.exampleEn}
                     </div>
                   )}
@@ -237,6 +249,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                 theme={settings.theme}
                 colorScheme={settings.colorScheme}
                 opacity={opacityDraft / 100}
+                borderOpacity={borderOpacityDraft / 100}
                 interactive={false}
                 positionLocked={true}
                 previewOnly={true}
@@ -245,10 +258,10 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
               >
                 <div className="flex flex-col justify-between h-full text-left">
                   <div>
-                    <div className="text-[9.5px] uppercase tracking-wider text-cyan-200 font-bold overlay-text-sub">
-                      ✦ {reviewPreview.questionTypeLabel}
+                    <div className="text-[9.5px] uppercase tracking-wider text-sky-300 font-semibold">
+                      {reviewPreview.questionTypeLabel}
                     </div>
-                    <div className="text-[13.5px] font-bold overlay-text-crisp mt-0.5 line-clamp-2">
+                    <div className={`text-[13.5px] font-semibold mt-0.5 line-clamp-2 ${settings.colorScheme === 'light' ? 'text-slate-900' : 'text-slate-50'}`}>
                       {reviewPreview.prompt}
                     </div>
                   </div>
@@ -256,9 +269,9 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                     {reviewPreview.options.slice(0, 3).map((opt, idx) => (
                       <div
                         key={opt.index}
-                        className="px-2.5 py-1 rounded-full bg-[#0b1020]/58 border border-white/25 text-[11px] text-white truncate"
+                        className="px-2.5 py-1 rounded-xl bg-white/[0.07] text-[11px] text-slate-100 truncate"
                       >
-                        <span className="text-cyan-200 font-mono mr-1.5">
+                        <span className="text-sky-300 font-mono mr-1.5">
                           {String.fromCharCode(65 + idx)}
                         </span>
                         {opt.label}
@@ -331,33 +344,61 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
         <section className="rounded-2xl bg-[#121624] border border-white/[0.07] p-5 flex flex-col gap-4">
           <h2 className="text-[14px] font-semibold text-white">Hiển thị & Vị trí</h2>
 
-          {/* Opacity (0% = 100% transparent crystal overlay -> 100% solid) */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex justify-between text-[12px]">
-              <span className="text-slate-300">Độ đục nền khung (0% = Trong suốt 100%)</span>
-              <span className="font-mono-num text-indigo-300">
-                {opacityDraft === 0 ? '0% (Trong suốt 100%)' : `${opacityDraft}%`}
-              </span>
+          {/* Card Surface Opacity + Border Transparency (independent controls!) */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-[11.5px]">
+                <span className="text-slate-300">Độ rõ nền thẻ</span>
+                <span className="font-mono-num text-indigo-300">{opacityDraft}%</span>
+              </div>
+              <input
+                type="range"
+                min={35}
+                max={100}
+                step={1}
+                value={opacityDraft}
+                onChange={(e) => {
+                  const nextPct = Number(e.target.value);
+                  setOpacityDraft(nextPct);
+                  if (opacityTimerRef.current !== null) {
+                    window.clearTimeout(opacityTimerRef.current);
+                  }
+                  opacityTimerRef.current = window.setTimeout(() => {
+                    opacityTimerRef.current = null;
+                    void applyPatch({ opacity: nextPct / 100 });
+                  }, 150);
+                }}
+                className="w-full accent-indigo-500 cursor-pointer"
+              />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={opacityDraft}
-              onChange={(e) => {
-                const nextPct = Number(e.target.value);
-                setOpacityDraft(nextPct);
-                if (opacityTimerRef.current !== null) {
-                  window.clearTimeout(opacityTimerRef.current);
-                }
-                opacityTimerRef.current = window.setTimeout(() => {
-                  opacityTimerRef.current = null;
-                  void applyPatch({ opacity: nextPct / 100 });
-                }, 150);
-              }}
-              className="w-full accent-indigo-500 cursor-pointer"
-            />
+
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-[11.5px]">
+                <span className="text-slate-300">Độ rõ viền (0% = ẩn viền)</span>
+                <span className="font-mono-num text-emerald-300">
+                  {borderOpacityDraft === 0 ? '0% (Ẩn)' : `${borderOpacityDraft}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={borderOpacityDraft}
+                onChange={(e) => {
+                  const nextPct = Number(e.target.value);
+                  setBorderOpacityDraft(nextPct);
+                  if (borderTimerRef.current !== null) {
+                    window.clearTimeout(borderTimerRef.current);
+                  }
+                  borderTimerRef.current = window.setTimeout(() => {
+                    borderTimerRef.current = null;
+                    void applyPatch({ borderOpacity: nextPct / 100 });
+                  }, 150);
+                }}
+                className="w-full accent-emerald-400 cursor-pointer"
+              />
+            </div>
           </div>
 
           {/* Direct Width & Height Sliders */}

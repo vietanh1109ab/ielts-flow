@@ -378,6 +378,7 @@ pub struct StudioSettingsPatch {
     pub theme: Option<FrameTheme>,
     pub color_scheme: Option<ColorScheme>,
     pub opacity: Option<f32>,
+    pub border_opacity: Option<f32>,
     pub vocab_mode: Option<VocabDisplayMode>,
     pub rotation_interval_sec: Option<u32>,
     pub review_interval_min: Option<u32>,
@@ -420,7 +421,12 @@ pub fn update_studio_settings_cmd(
         }
         if let Some(op) = patch.opacity {
             if op.is_finite() {
-                s.opacity = op.clamp(0.0, 1.0);
+                s.opacity = op.clamp(0.35, 1.0);
+            }
+        }
+        if let Some(bop) = patch.border_opacity {
+            if bop.is_finite() {
+                s.border_opacity = bop.clamp(0.0, 1.0);
             }
         }
         if let Some(vm) = patch.vocab_mode {

@@ -17,11 +17,10 @@ pub fn load_settings(conn: &Connection) -> Result<AppSettings, DbError> {
     match raw {
         Some(json) => {
             let mut parsed: AppSettings = serde_json::from_str(&json)?;
-            // One-time upgrade for existing pre-v2 saved DBs: migrate old TopRight/opaque/Alt+Shift
-            // defaults to the unified Top-Left 100%-transparent Alt+1 / Alt+2 layout.
+            let mut migrated = false;
+            // One-time upgrade for pre-v2 saved DBs: Top-Left + Alt+1 / Alt+2
             if !json.contains("\"unifiedSingleOverlayV2\"") {
                 let defaults = AppSettings::default();
-                parsed.opacity = 0.0;
                 parsed.hotkey_interactive = defaults.hotkey_interactive;
                 parsed.hotkey_quick_hide = defaults.hotkey_quick_hide;
                 parsed.hotkey_quick_dict = defaults.hotkey_quick_dict;
@@ -30,6 +29,26 @@ pub fn load_settings(conn: &Connection) -> Result<AppSettings, DbError> {
                 parsed.vocab_overlay.offset_x = defaults.vocab_overlay.offset_x;
                 parsed.vocab_overlay.offset_y = defaults.vocab_overlay.offset_y;
                 parsed.unified_single_overlay_v2 = true;
+                migrated = true;
+            }
+            // One-time upgrade for v3: keep card surface crisp & readable while making BORDER 100% transparent (0.0)!
+            if !json.contains("\"borderlessFrostedV3\"") {
+                parsed.opacity = 0.93;
+                parsed.border_opacity = 0.0;
+                parsed.vocab_overlay.width = parsed.vocab_overlay.width.max(416.0);
+                parsed.borderless_frosted_v3 = true;
+                migrated = true;
+            }
+            // One-time upgrade for v4: raise frosted opacity floor to 0.93 so busy IDE text never bleeds through!
+            if !json.contains("\"crispFrostedV4\"") {
+                if parsed.opacity < 0.93 {
+                    parsed.opacity = 0.93;
+                }
+                parsed.border_opacity = 0.0;
+                parsed.crisp_frosted_v4 = true;
+                migrated = true;
+            }
+            if migrated {
                 let _ = save_settings(conn, &parsed);
             }
             Ok(parsed)

@@ -11,6 +11,7 @@ Outputs compressed seed bundle: src-tauri/resources/ielts_core_v1.json.gz
 """
 from __future__ import annotations
 
+import bz2
 import csv
 import gzip
 import json
@@ -45,7 +46,7 @@ TOPIC_PATTERNS: dict[str, list[re.Pattern[str]]] = {
         "Education": [
             r"\bschool", r"\bteach", r"\bstudent", r"\blearn", r"\bexam", r"\bdegree",
             r"\buniversit", r"\bcollege", r"\beducat", r"\bacadem", r"\bscholar",
-            r"\blecture", r"\bcurriculum", r"\bliterac", r"giáo dục", r"sinh viên", r"trường học", r"bài giảng",
+            r"\blecture", r"\btutor", r"\bcurriculum", r"\bliterac", r"giáo dục", r"sinh viên", r"trường học", r"bài giảng", r"giảng viên", r"gia sư",
         ],
         "Technology": [
             r"\btech", r"\bcomput", r"\bsoftwar", r"\bdigital", r"\binternet", r"\bcyber",
@@ -54,7 +55,7 @@ TOPIC_PATTERNS: dict[str, list[re.Pattern[str]]] = {
         ],
         "Environment": [
             r"\bclimat", r"\bcarbon", r"\bpollut", r"\bforest", r"\bnature\b", r"\becolog",
-            r"\bwild", r"\bplant", r"\banimal", r"\bsolar", r"\bweather", r"\bocean",
+            r"\bwild", r"\bplant", r"\banimal", r"\bprey\b", r"\bpredator", r"\bsolar", r"\bweather", r"\bocean",
             r"\bwaste", r"\brecycl", r"\bsoil", r"\bemiss", r"môi trường", r"khí hậu", r"ô nhiễm", r"sinh thái",
         ],
         "Health": [
@@ -70,7 +71,7 @@ TOPIC_PATTERNS: dict[str, list[re.Pattern[str]]] = {
         "Society": [
             r"\bsociet", r"\bcommunit", r"\bpublic\b", r"\blaw\b", r"\bcrime", r"\bgovern",
             r"\bpolic", r"\bcitizen", r"\bequal", r"\brights\b", r"\bwelfare", r"\bsocial",
-            r"\burban", r"\brural", r"\bpoverty", r"\bjustice", r"\bethic", r"xã hội", r"cộng đồng", r"chính phủ", r"chính sách",
+            r"\burban", r"\brural", r"\bpoverty", r"\bjustice", r"\bethic", r"\badopt", r"xã hội", r"cộng đồng", r"chính phủ", r"chính sách",
         ],
         "Economy": [
             r"\beconom", r"\bmoney", r"\bmarket", r"\btrade\b", r"\bbank", r"\bfinanc",
@@ -164,6 +165,405 @@ SKIP_SINGLE_WORDS = {
     "sorry", "thank", "thanks", "welcome", "monday", "tuesday", "wednesday", "thursday",
     "friday", "saturday", "sunday", "january", "february", "march", "april", "june", "july",
     "august", "september", "october", "november", "december",
+    # Slang/profanity & low-utility A1/everyday words with weird secondary B1/B2 POS tags
+    "bloody", "damn", "hell", "crap", "half", "cough", "sneeze", "laughter", "shoplift",
+    "round", "wait", "shop", "win", "dear", "picture", "plan", "care", "hope", "deal",
+    "sometimes", "past", "breath", "able", "wonder", "cab", "idiot", "undressed", "gum",
+    "firedrake", "rape", "slob", "wallow", "fiddle", "slut", "whore", "bitch", "bastard",
+    "porn", "prostitute", "torture", "murder", "suicide", "masturbate", "penis", "vagina",
+    "orgasm", "condom", "erotic", "incest", "crotch", "groin", "anus", "rectum", "scrotum",
+    "testicle", "panties", "underwear", "vomit", "diarrhea", "urine", "feces", "fart", "poop",
+    "piss", "heroin", "cocaine", "marijuana", "drunk", "alcoholic", "terrorist", "massacre",
+}
+
+UNSAFE_CONTENT_RE = re.compile(
+    r"\b("
+    r"slut|whore|bitch|bastard|fuck|fucker|fucking|shit|shitty|crap|asshole|dick|cock|pussy|cunt|"
+    r"damn|idiot|moron|retard|nigger|faggot|porn|pornography|prostitute|prostitution|brothel|"
+    r"sex|sexual|sexually|sexy|rape|raped|raping|rapist|masturbate|masturbates|masturbation|"
+    r"penis|vagina|vulva|clitoris|nipple|nipples|orgasm|ejaculate|sperm|semen|erotic|fetish|"
+    r"nude|naked|undress|undressed|intercourse|condom|abortion|incest|molest|molestation|pedophile|"
+    r"seduce|seduced|mistress|underwear|panties|bra|crotch|groin|buttock|buttocks|anus|rectum|"
+    r"genital|genitals|scrotum|testicle|testicles|solar plexus|hook up|make love|make out|"
+    r"torture|tortured|torturing|terrorist|terrorists|terrorism|kill|killed|killing|killer|"
+    r"murder|murdered|murderer|suicide|suicidal|knife|stab|stabbed|shoot|shooting|gun|guns|"
+    r"rifle|pistol|bullet|bullets|bomb|bombed|bombing|corpse|dead body|bloody|bleed|bleeding|"
+    r"massacre|slaughter|decapitate|robber|robbers|kidnap|kidnapped|hostage|strangle|strangled|"
+    r"poison|poisoned|heroin|cocaine|meth|marijuana|weed|overdose|drunk|alcoholic|vomit|piss|"
+    r"poop|fart|diarrhea|urine|feces|firedrake|dragon|vampire|zombie|alien|witch|wizard|elf|"
+    r"orc|demon|satan|devil|ghost|monster|unicorn|supervillain|superhero|goblin|werewolf|slay"
+    r")\b",
+    re.IGNORECASE,
+)
+
+VI_MEANING_OVERRIDES: dict[str, str] = {
+    "handout": "tài liệu phát tay; khoản trợ cấp",
+    "slot": "khung giờ, vị trí; khe hở",
+    "sponsorship": "sự tài trợ, bảo trợ",
+    "popular": "phổ biến, được nhiều người ưa chuộng",
+    "exam": "kỳ thi, bài kiểm tra",
+    "clog": "làm tắc nghẽn, cản trở",
+    "coach": "huấn luyện, hướng dẫn",
+    "issue": "vấn đề quan trọng; ban hành, phát hành",
+    "community": "cộng đồng, khu dân cư",
+    "decision": "quyết định, sự lựa chọn",
+    "maternal": "thuộc về mẹ, tình mẫu tử",
+    "paternal": "thuộc về cha, phía nội",
+    "literal": "theo nghĩa đen, đúng nguyên văn",
+    "connotation": "hàm ý, sắc thái nghĩa ẩn",
+    "rarity": "sự hiếm có, vật quý hiếm",
+    "manuscript": "bản thảo viết tay, tài liệu gốc",
+    "childish": "trẻ con, thiếu chín chắn",
+    "narcissistic": "ái kỷ, quá tự đề cao bản thân",
+    "colonial": "thuộc địa, thời kỳ thực dân",
+    "colony": "thuộc địa; quần thể sinh vật",
+    "ethnic": "thuộc sắc tộc, dân tộc",
+    "instinctive": "theo bản năng, tự phát",
+    "dimensional": "thuộc chiều không gian, đa chiều",
+    "educational": "mang tính giáo dục, thuộc giáo dục",
+    "rocky": "nhiều đá, gập ghềnh, trắc trở",
+    "fiendish": "cực kỳ phức tạp; độc ác",
+    "program": "lập trình; xây dựng chương trình",
+    "public": "công cộng, thuộc về công chúng",
+    "particular": "cụ thể, đặc biệt, riêng biệt",
+    "press": "báo chí; nhấn, thúc ép",
+    "clarify": "làm rõ, giải thích rõ ràng",
+    "dynamic": "năng động, luôn vận động",
+    "adverse": "bất lợi, tiêu cực, có hại",
+    "gross": "tổng (thu nhập); nghiêm trọng",
+    "communicative": "cởi mở, giỏi giao tiếp",
+    "drain": "làm cạn kiệt; thoát nước",
+    "retrieve": "truy xuất, khôi phục, lấy lại",
+    "conceive": "hình thành ý tưởng, nhận thức",
+    "competent": "có năng lực, thành thạo",
+    "infectious": "dễ lây lan, truyền nhiễm",
+    "sensible": "hợp lý, khôn ngoan, sáng suốt",
+    "deadline": "hạn chót, thời hạn hoàn thành",
+    "rack": "giá đỡ, kệ chứa đồ",
+    "consciousness": "ý thức, nhận thức, sự tỉnh táo",
+    "render": "làm cho, khiến cho; cung cấp",
+    "cure": "chữa bệnh, điều trị; phương thuốc",
+    "whereby": "nhờ đó, theo cách mà",
+    "fearsome": "đáng sợ, gây kinh hãi",
+    "tutor": "gia sư, trợ giảng đại học",
+    "adoption": "sự áp dụng, thông qua; nhận con nuôi",
+    "proliferate": "gia tăng nhanh chóng, lan rộng",
+    "navigate": "điều hướng, xoay xở vượt qua",
+    "preoccupy": "làm bận tâm, ám ảnh tâm trí",
+    "lecturer": "giảng viên đại học, diễn giả",
+    "slam": "đóng sầm; chỉ trích gay gắt",
+    "hourly": "hằng giờ, theo từng giờ",
+    "folly": "sự dại dột, sai lầm ngớ ngẩn",
+    "wreck": "xác tàu/xe đắm, đống đổ nát; sự phá hủy",
+    "disorderly": "lộn xộn, mất trật tự",
+    "sweep": "quét sạch, lan nhanh khắp nơi",
+    "prey": "con mồi; nạn nhân dễ bị lợi dụng",
+    "pitch": "mức độ cao nhất; bài thuyết trình chào mời",
+    "hail": "ca ngợi, hoan nghênh; mưa đá",
+    "yawn": "ngáp (vì buồn ngủ hoặc chán)",
+    "grin": "nụ cười toe toét, cười rạng rỡ",
+    "unpopular": "không được ưa chuộng, bị phản đối",
+    "professional": "chuyên nghiệp, lành nghề",
+    "secrete": "tiết ra (chất dịch, hormone)",
+    "blow off": "thổi bay, cuốn đi; giải tỏa căng thẳng",
+    "squeeze": "vắt, ép chặt; chen chúc",
+    "plunge": "lao xuống, giảm mạnh đột ngột",
+    "certify": "chứng nhận, xác nhận chính thức",
+    "hook": "móc treo; thu hút sự chú ý",
+    "muscular": "vạm vỡ, thuộc về cơ bắp",
+    "preoccupation": "mối bận tâm lớn, sự lo nghĩ thường trực",
+    "hydrogen": "khí hiđrô (nguyên tố hóa học H)",
+    "spare room": "phòng ngủ dự phòng dành cho khách",
+}
+
+IPA_UK_OVERRIDES: dict[str, str] = {
+    "adverse": "/ˈædvɜːs/",
+    "exert": "/ɪɡˈzɜːt/",
+    "significant": "/sɪɡˈnɪfɪkənt/",
+    "serious": "/ˈsɪəriəs/",
+    "fearsome": "/ˈfɪəsəm/",
+    "scientific": "/ˌsaɪənˈtɪfɪk/",
+    "alleviate": "/əˈliːvieɪt/",
+    "mitigate": "/ˈmɪtɪɡeɪt/",
+    "allocate": "/ˈæləkeɪt/",
+    "preserve": "/prɪˈzɜːv/",
+    "sustainable": "/səˈsteɪnəbəl/",
+    "inequality": "/ˌɪnɪˈkwɒləti/",
+    "preventive": "/prɪˈventɪv/",
+    "financial": "/faɪˈnænʃəl/",
+    "consumer": "/kənˈsjuːmə/",
+    "empirical": "/ɪmˈpɪrɪkəl/",
+    "technological": "/ˌteknəˈlɒdʒɪkəl/",
+    "vocational": "/vəʊˈkeɪʃənəl/",
+    "economic": "/ˌiːkəˈnɒmɪk/",
+    "innovation": "/ˌɪnəˈveɪʃən/",
+    "development": "/dɪˈveləpmənt/",
+    "resources": "/rɪˈzɔːsɪz/",
+    "effects": "/ɪˈfekts/",
+    "emissions": "/ɪˈmɪʃənz/",
+    "advancement": "/ədˈvɑːnsmənt/",
+    "literacy": "/ˈlɪtərəsi/",
+    "pressure": "/ˈpreʃə/",
+    "divide": "/dɪˈvaɪd/",
+    "heritage": "/ˈherɪtɪdʒ/",
+    "lifestyle": "/ˈlaɪfstaɪl/",
+    "community": "/kəˈmjuːnəti/",
+    "require": "/rɪˈkwaɪə/",
+    "assure": "/əˈʃʊə/",
+    "confront": "/kənˈfrʌnt/",
+    "decision": "/dɪˈsɪʒən/",
+    "particular": "/pəˈtɪkjələ/",
+    "beyond": "/bɪˈjɒnd/",
+}
+
+WEAK_PHRASE_WORDS_UK: dict[str, str] = {
+    "a": "ə", "an": "ən", "the": "ðə", "to": "tə", "of": "əv",
+    "for": "fə", "and": "ənd", "in": "ɪn", "on": "ɒn", "at": "ət",
+    "by": "baɪ", "with": "wɪð", "from": "frəm", "or": "ɔː", "as": "əz",
+    "is": "ɪz", "are": "ɑː", "be": "bi", "into": "ˈɪntə", "over": "ˈəʊvə",
+    "out": "aʊt", "up": "ʌp", "off": "ɒf", "down": "daʊn", "away": "əˈweɪ",
+    "my": "maɪ", "our": "aʊə", "your": "jɔː", "their": "ðeə", "its": "ɪts",
+    "no": "nəʊ", "not": "nɒt", "all": "ɔːl", "have": "hæv", "pose": "pəʊz",
+    "make": "meɪk", "take": "teɪk", "give": "ɡɪv", "put": "pʊt", "set": "set",
+    "keep": "kiːp", "get": "ɡet", "go": "ɡəʊ", "come": "kʌm", "play": "pleɪ",
+    "pay": "peɪ", "run": "rʌn", "turn": "tɜːn", "cut": "kʌt", "fall": "fɔːl",
+}
+
+ALLOWED_PROPER_NOUNS = {
+    "English", "Europe", "European", "Asia", "Asian", "Africa", "African",
+    "America", "American", "British", "Earth", "Internet", "Monday", "Tuesday",
+    "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January",
+    "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December", "UN", "EU", "UK", "US", "AI", "DNA", "GDP",
+}
+
+TATOEBA_BAD_RE = re.compile(
+    r"[\"\'`;()\[\]{}<>@#$%^&*_+=~\\/|0-9]|"
+    r"^\s*(I |My |Me |We |You |He |She |It's |Don't |Doesn't |Didn't |Won't |Can't |Isn't |Aren't |Let's |Please |Sorry |Hello |Hi |Hey |Yes|No,|Oh |Well |Look |Wait |Come |Go )|"
+    r"\b(fuck|shit|damn|bitch|hell|kill|murder|suicide|sexy|naked|drunk|beer|wine|vodka|cigarette|kiss|marry|married|boyfriend|girlfriend|husband|wife|mom|dad|dog|cat|pizza|coffee|tea|god|jesus|church|bible|satan|witch|vampire|zombie|alien|supervillain|robot|dragon|firedrake|elf|wizard|sword|gun|rifle|pistol|bullet|bomb)\b",
+    re.IGNORECASE,
+)
+
+TATOEBA_IELTS_BONUS_RE = re.compile(
+    r"\b(government|policy|policies|economy|economic|society|social|education|students|schools|universities|research|scientists|technology|digital|environment|climate|energy|health|medical|public|cities|urban|rural|population|global|industry|companies|workers|employees|market|financial|cultural|media|transport|traffic|community|resources|development|growth|system|systems|modern|recent|studies|evidence|impact|effect|problem|solution|change|trend|future)\b",
+    re.IGNORECASE,
+)
+
+MID_CAP_RE = re.compile(r"[a-z,]\s+([A-Z][a-zA-Z]+)")
+
+
+def load_tatoeba_index(path: pathlib.Path, ipa_uk_set: set[str]) -> tuple[list[tuple[int, str]], dict[str, list[int]], dict[str, list[int]]]:
+    """Loads clean, general, non-proper-noun English sentences from Tatoeba CC BY 2.0."""
+    sent_pool: list[tuple[int, str]] = []
+    word_index: dict[str, list[int]] = defaultdict(list)
+    bigram_index: dict[str, list[int]] = defaultdict(list)
+    if not path.exists():
+        return sent_pool, word_index, bigram_index
+
+    with bz2.open(path, "rt", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 3:
+                continue
+            s = parts[2].strip()
+            if len(s) < 26 or len(s) > 88:
+                continue
+            if not s[0].isupper() or s[-1] not in ".?":
+                continue
+            words = s.split()
+            if not (6 <= len(words) <= 14):
+                continue
+            if TATOEBA_BAD_RE.search(s) or UNSAFE_CONTENT_RE.search(s):
+                continue
+            # Reject mid-sentence proper names ("Ziri", "Tom", "Dmitri", "Faulkner", etc.)
+            mid_caps = MID_CAP_RE.findall(s)
+            if any(mc not in ALLOWED_PROPER_NOUNS for mc in mid_caps):
+                continue
+            # Reject sentences starting with personal names (e.g. "Donald", "Matthew", "Tom", "Ziri")
+            first_w = words[0].rstrip(",.")
+            if first_w.lower() not in ipa_uk_set:
+                continue
+
+            score = 3 if TATOEBA_IELTS_BONUS_RE.search(s) else 0
+            if s.endswith("."):
+                score += 2
+            if 7 <= len(words) <= 12:
+                score += 1
+            idx = len(sent_pool)
+            sent_pool.append((score, s))
+
+            toks = re.findall(r"[a-z]+", s.lower())
+            for tok in set(toks):
+                if len(tok) >= 3:
+                    b = word_index[tok]
+                    if len(b) < 14:
+                        b.append(idx)
+                    elif score >= 5 and len(b) < 28:
+                        b.append(idx)
+            for i in range(len(toks) - 1):
+                bg = f"{toks[i]} {toks[i + 1]}"
+                b2 = bigram_index[bg]
+                if len(b2) < 8:
+                    b2.append(idx)
+
+    return sent_pool, word_index, bigram_index
+
+
+def find_tatoeba_word_sentence(
+    hw: str,
+    pos: str,
+    sent_pool: list[tuple[int, str]],
+    word_index: dict[str, list[int]],
+) -> str:
+    forms = [hw]
+    if pos == "verb":
+        forms.extend([
+            hw + "s", hw + "es", hw + "ed", hw + "d", hw + "ing",
+            (hw[:-1] + "ies") if hw.endswith("y") else "",
+            (hw[:-1] + "ied") if hw.endswith("y") else "",
+            (hw[:-1] + "ing") if hw.endswith("e") else "",
+        ])
+    elif pos == "noun":
+        forms.extend([hw + "s", hw + "es", (hw[:-1] + "ies") if hw.endswith("y") else ""])
+    forms = [f for f in forms if f]
+
+    cand_ids: list[int] = []
+    seen: set[int] = set()
+    for form in forms:
+        for sid in word_index.get(form, ()):
+            if sid not in seen:
+                seen.add(sid)
+                cand_ids.append(sid)
+    if not cand_ids:
+        return ""
+
+    best_s = ""
+    best_score = -999
+    for sid in cand_ids:
+        base_score, s = sent_pool[sid]
+        low = s.lower()
+        sc = base_score
+        # POS alignment bonus so verb entries pick verb uses, noun entries pick noun uses!
+        if pos == "verb":
+            if re.search(rf"\b(to|can|could|will|would|may|might|should|must|helps?|tends?|aims?|needs?)\s+{re.escape(hw)}\b", low):
+                sc += 6
+            elif re.search(rf"\b{re.escape(hw)}(?:ed|ing)\b", low):
+                sc += 3
+            elif re.search(rf"\b(a|an|the|this|that|their|his|her|of)\s+{re.escape(hw)}\b", low):
+                sc -= 5
+        elif pos == "noun":
+            if re.search(rf"\b(a|an|the|this|that|their|many|some|most|of|for|with|in)\s+{re.escape(hw)}s?\b", low):
+                sc += 5
+            elif re.search(rf"\bto\s+{re.escape(hw)}\b", low):
+                sc -= 5
+        elif pos == "adj":
+            if re.search(rf"\b(is|are|was|were|be|become|became|remain|remains|very|more|most|a|an|the)\s+{re.escape(hw)}\b", low):
+                sc += 5
+        if sc > best_score:
+            best_score = sc
+            best_s = s
+    return best_s if best_score >= 0 else ""
+
+
+def find_tatoeba_phrase_sentence(
+    phrase: str,
+    sent_pool: list[tuple[int, str]],
+    bigram_index: dict[str, list[int]],
+) -> str:
+    toks = re.findall(r"[a-z]+", phrase.lower())
+    if len(toks) < 2:
+        return ""
+    bg = f"{toks[0]} {toks[1]}"
+    cands = bigram_index.get(bg, [])
+    if not cands:
+        return ""
+    pat = re.compile(r"\b" + re.escape(phrase.lower()) + r"\b")
+    best_s = ""
+    best_score = -999
+    for sid in cands:
+        sc, s = sent_pool[sid]
+        if pat.search(s.lower()) and sc > best_score:
+            best_score = sc
+            best_s = s
+    return best_s
+
+BAD_VI_SUBSTRINGS = (
+    "của brassière", "dơ dở", "dở dở", "vt.", "vi.", "số nhiều của", "xem ",
+    "hươu nai", "ăn mày", "cha đỡ đầu", "bố thí", "xe ngựa", "xuống ngựa",
+    "tuấn mà", "máng cho ngựa", "thúc ngựa", "còng chân (ngựa)", "buổi ban mai",
+    "của examination", "vẻ bản đồ", "về (người, vật)", "buồm khoan", "moan",
+    "hàng hải cái chèn", "cái nhăn mặt nhe", "không có tính chất quần chúng",
+    "toác ra, mở ra (đồ vật)", "cuôn đi", "chữa bênh",
+)
+
+ARCHAIC_OR_TYPO_RE = re.compile(
+    r"\b(waster|thingking|efges|geveva|unvarnished|morn|co-op|horse|horses|beggar|imperialism|bloody|steep|brassière|cow!)\b",
+    re.IGNORECASE,
+)
+
+FINITE_VERB_RE = re.compile(
+    r"\b("
+    r"is|are|was|were|be|been|being|am|have|has|had|do|does|did|"
+    r"can|could|will|would|may|might|should|must|shall|ought|"
+    r"need|needs|needed|help|helps|helped|make|makes|made|take|takes|took|"
+    r"give|gives|gave|show|shows|showed|use|uses|used|become|becomes|became|"
+    r"keep|keeps|kept|find|finds|found|get|gets|got|go|goes|went|come|comes|came|"
+    r"see|sees|saw|know|knows|knew|think|thinks|thought|say|says|said|tell|tells|told|"
+    r"work|works|worked|live|lives|lived|feel|feels|felt|try|tries|tried|"
+    r"leave|leaves|left|call|calls|called|move|moves|moved|play|plays|played|"
+    r"run|runs|ran|turn|turns|turned|start|starts|started|stop|stops|stopped|"
+    r"create|creates|created|build|builds|built|grow|grows|grew|change|changes|changed|"
+    r"lead|leads|led|bring|brings|brought|hold|holds|held|write|writes|wrote|"
+    r"read|reads|speak|speaks|spoke|spend|spends|spent|pay|pays|paid|meet|meets|met|"
+    r"learn|learns|learned|study|studies|studied|teach|teaches|taught|"
+    r"improve|improves|improved|increase|increases|increased|reduce|reduces|reduced|"
+    r"cause|causes|caused|allow|allows|allowed|require|requires|required|"
+    r"provide|provides|provided|offer|offers|offered|support|supports|supported|"
+    r"affect|affects|affected|protect|protects|protected|prevent|prevents|prevented|"
+    r"remain|remains|remained|seem|seems|seemed|appear|appears|appeared|"
+    r"continue|continues|continued|develop|develops|developed|include|includes|included|"
+    r"involve|involves|involved|consider|considers|considered|suggest|suggests|suggested|"
+    r"expect|expects|expected|believe|believes|believed|decide|decides|decided|"
+    r"explain|explains|explained|report|reports|reported|argue|argues|argued|"
+    r"claim|claims|claimed|prove|proves|proved|indicate|indicates|indicated|"
+    r"demonstrate|demonstrates|demonstrated|reflect|reflects|reflected|"
+    r"highlight|highlights|highlighted|emphasize|emphasizes|emphasized|"
+    r"maintain|maintains|maintained|mitigate|mitigates|mitigated|allocate|allocates|allocated|"
+    r"exacerbate|exacerbates|exacerbated|deteriorate|deteriorates|deteriorated|"
+    r"implement|implements|implemented|enhance|enhances|enhanced|undermine|undermines|undermined|"
+    r"foster|fosters|fostered|alleviate|alleviates|alleviated|curb|curbs|curbed|"
+    r"promote|promotes|promoted|encourage|encourages|encouraged|enable|enables|enabled|"
+    r"ensure|ensures|ensured|trigger|triggers|triggered|boost|boosts|boosted|"
+    r"shape|shapes|shaped|drive|drives|drove|face|faces|faced|solve|solves|solved|"
+    r"address|addresses|addressed|resolve|resolves|resolved|adopt|adopts|adopted|"
+    r"adapt|adapts|adapted|shift|shifts|shifted|decline|declines|declined|"
+    r"rise|rises|rose|fall|falls|fell|drop|drops|dropped|surge|surges|surged|"
+    r"rely|relies|relied|depend|depends|depended|result|results|resulted|"
+    r"contribute|contributes|contributed|lead|leads|benefit|benefits|benefited|"
+    r"threaten|threatens|threatened|disrupt|disrupts|disrupted|hinder|hinders|hindered|"
+    r"limit|limits|limited|restrict|restricts|restricted|regulate|regulates|regulated|"
+    r"invest|invests|invested|generate|generates|generated|consume|consumes|consumed|"
+    r"preserve|preserves|preserved|restore|restores|restored|transform|transforms|transformed|"
+    r"influence|influences|influenced|determine|determines|determined|"
+    r"[a-z]{4,}ed"
+    r")\b",
+    re.IGNORECASE,
+)
+
+VERB_STARTERS = {
+    "have", "has", "take", "make", "do", "be", "get", "put", "set", "keep", "give",
+    "go", "run", "cut", "catch", "play", "pay", "hold", "break", "bring", "come",
+    "draw", "fall", "find", "grow", "lead", "leave", "lose", "meet", "pass", "raise",
+    "reach", "see", "show", "stand", "stay", "turn", "win", "gain", "build", "form",
+    "pose", "exert", "bridge", "curb", "foster", "tackle", "mitigate", "alleviate",
+    "allocate", "preserve", "undermine", "adopt", "boost", "trigger", "face", "seek",
+    "bear", "cast", "carry", "change", "clear", "close", "commit", "conduct", "create",
+    "deliver", "develop", "drive", "earn", "enforce", "enhance", "establish", "express",
+    "feel", "fill", "follow", "handle", "impose", "improve", "increase", "launch",
+    "lay", "maintain", "manage", "offer", "open", "overcome", "perform", "place",
+    "prevent", "promote", "provide", "pursue", "reduce", "resolve", "restore", "save",
+    "send", "serve", "share", "solve", "spend", "spread", "strike", "suffer", "support",
+    "sustain", "throw", "use", "wear", "write",
 }
 
 PHRASAL_PARTICLES = {
@@ -197,7 +597,47 @@ def strip_markup(text: str) -> str:
     return ANGLE_TAG_RE.sub("", text).replace("<", "").replace(">", "").strip()
 
 
-def load_ipa_dict(path: pathlib.Path) -> dict[str, str]:
+def normalize_ipa_oxford(raw_ipa: str) -> str:
+    """Normalizes espeak-style IPA to clean Oxford/Cambridge RP IPA conventions."""
+    s = raw_ipa.strip()
+    if not s:
+        return ""
+    inner = s.strip("/")
+    # Replace non-standard espeak symbols with clean Oxford/Cambridge IPA symbols
+    inner = (
+        inner.replace("ɐ", "ə")
+        .replace("ɛ", "e")
+        .replace("ɹ", "r")
+        .replace("ɫ", "l")
+        .replace("ɝ", "ɜːr")
+        .replace("ɚ", "ər")
+        .replace("iə", "ɪə")
+        .replace("'", "ˈ")
+        .replace(":", "ː")
+    )
+    # Fix espeak mid-onset stress quirk per space-separated token:
+    # 1. Word-initial onset: "hˈɑːf" -> "ˈhɑːf", "lˈɑːftə" -> "ˈlɑːftə"
+    # 2. Internal syllable onset (including consonant clusters): "sɪɡnˈɪfɪkənt" -> "sɪɡˈnɪfɪkənt", "ɪɡzˈɜːt" -> "ɪɡˈzɜːt"
+    fixed_tokens: list[str] = []
+    for tok in inner.split():
+        m = re.match(r"^([^aeiouæɑɒɔəeɜɪʊʌˈˌ]{1,3})(ˈ|ˌ)(.+)$", tok)
+        if m:
+            tok = f"{m.group(2)}{m.group(1)}{m.group(3)}"
+        tok = re.sub(
+            r"([aeiouæɑɒɔəeɜɪʊʌː])(tʃ|dʒ|[pkbtɡdfvθsʃ][rlwj]|[bdfɡhklmnprstvwzʃʒθð])(ˈ|ˌ)([aeiouæɑɒɔəeɜɪʊʌ])",
+            r"\1\3\2\4",
+            tok,
+        )
+        tok = re.sub(
+            r"([nmŋlɡkptbdvszf])(tʃ|dʒ|[bdfɡhklmnprstvwzʃʒθð][jrwl]?)(ˈ|ˌ)([aeiouæɑɒɔəeɜɪʊʌ])",
+            r"\1\3\2\4",
+            tok,
+        )
+        fixed_tokens.append(tok)
+    return f"/{' '.join(fixed_tokens)}/"
+
+
+def load_ipa_dict(path: pathlib.Path, apply_uk_overrides: bool = False) -> dict[str, str]:
     out: dict[str, str] = {}
     with path.open("r", encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -206,9 +646,9 @@ def load_ipa_dict(path: pathlib.Path) -> dict[str, str]:
                 word = parts[0].strip().lower()
                 ipa_first = parts[1].split(",")[0].strip()
                 if word and ipa_first and word not in out:
-                    if not ipa_first.startswith("/"):
-                        ipa_first = f"/{ipa_first}/"
-                    out[word] = ipa_first
+                    out[word] = normalize_ipa_oxford(ipa_first)
+    if apply_uk_overrides:
+        out.update(IPA_UK_OVERRIDES)
     return out
 
 
@@ -225,22 +665,20 @@ def compose_phrase_ipa(
     tokens = re.findall(r"[a-z]+(?:'[a-z]+)?", clean)
     if not tokens:
         return ""
-    tiny_ipa = {
-        "a": "ə", "an": "æn", "the": "ðə", "to": "tuː", "of": "ɒv",
-        "in": "ɪn", "on": "ɒn", "at": "æt", "by": "baɪ", "for": "fɔː",
-        "and": "ænd", "or": "ɔː", "as": "æz", "my": "maɪ", "up": "ʌp",
-        "is": "ɪz", "be": "biː", "no": "nəʊ", "all": "ɔːl", "from": "frɒm",
-    }
     pieces: list[str] = []
-    for tok in tokens:
+    for i, tok in enumerate(tokens):
+        # Always use natural unstressed weak forms for articles/prepositions/auxiliaries in phrases!
+        if tok == "the":
+            next_tok = tokens[i + 1] if i + 1 < len(tokens) else ""
+            pieces.append("ði" if next_tok[:1] in "aeiou" else "ðə")
+            continue
+        if tok in WEAK_PHRASE_WORDS_UK:
+            pieces.append(WEAK_PHRASE_WORDS_UK[tok])
+            continue
         ipa = primary_map.get(tok) or secondary_map.get(tok)
         if not ipa and tok.endswith("s") and len(tok) > 3:
             ipa = primary_map.get(tok[:-1]) or secondary_map.get(tok[:-1])
         if not ipa:
-            t_fb = tiny_ipa.get(tok)
-            if t_fb:
-                pieces.append(t_fb)
-                continue
             return ""
         pieces.append(ipa.strip("/"))
     joined = " ".join(pieces)
@@ -280,9 +718,13 @@ def strip_nested_parens(text: str, max_inner_keep: int = 12) -> str:
                 return " "
             return m.group(0)
 
-        # Strip double-paren editorial markers first, e.g., ((thường)), ((đùa cợt))
+        # Strip double-paren editorial markers first, e.g., ((thường)), ((đùa cợt)), ((văn học), (thơ ca))
         new_s = re.sub(r"\(\([^()]*\)\)", " ", s)
         new_s = re.sub(r"\(([^()]*)\)", repl, new_s)
+        # Drop any remaining nested parens cleanly
+        if "((" in new_s or "))" in new_s:
+            new_s = re.sub(r"\([^)]*\([^)]*\)[^)]*\)", " ", new_s)
+            new_s = new_s.replace("((", "(").replace("))", ")")
         # Drop any leading parenthetical tag regardless of length
         new_s2 = re.sub(r"^\s*(?:\([^()]*\)|\+\s*[^)]*\))\s*", "", new_s)
         if new_s2 != s:
@@ -309,13 +751,20 @@ def clean_vi_meaning(raw: str) -> str:
         maxsplit=1,
     )[0].strip()
     s = strip_nested_parens(s)
+    # Strip empty FVDP cross-reference parentheses like "( & )" or "( , )"
+    s = re.sub(r"\(\s*[&,;/+\-]*\s*\)", " ", s)
+    s = s.replace("Hyddrô", "Hiđrô").replace("buồn ngủ dành riêng cho khách", "buồng ngủ dành cho khách")
     s = re.sub(r"\s+", " ", s).strip(" ;,-/")
     # Reject unbalanced parentheses or stray closing/opening parens from malformed dictionary entries
     if "(" in s or ")" in s:
         if s.count("(") != s.count(")") or s.startswith(")") or s.endswith("("):
             s = re.sub(r"[()]", "", s).strip(" ;,-/")
-    # Reject glosses that still contain raw English phrases or editorial leaks
-    if re.search(r"\b[a-z]{2,}\s+[a-z]{2,}\s+[a-z]{2,}\b", s) or "của brassière" in s.lower():
+    # Reject glosses that still contain raw English phrases, archaic senses, or editorial leaks
+    if (
+        re.search(r"\b[a-z]{2,}\s+[a-z]{2,}\s+[a-z]{2,}\b", s)
+        or s.lower().startswith("của ")
+        or any(bad in s.lower() for bad in BAD_VI_SUBSTRINGS)
+    ):
         return ""
     if len(s) > 52:
         parts = [p.strip() for p in re.split(r"[;,]", s) if p.strip()]
@@ -336,10 +785,22 @@ def clean_vi_meaning(raw: str) -> str:
 def clean_example(raw: str) -> str:
     s = re.sub(r"\s*\([^()]{1,22}\)", "", strip_markup(raw))
     s = re.sub(r"\s+", " ", s).strip()
-    if not s:
+    if not s or "..." in s or "…" in s or ";" in s:
         return ""
-    if s.lower().startswith("to ") and len(s.split()) <= 8:
-        s = "It is important " + s[0].lower() + s[1:]
+    if ARCHAIC_OR_TYPO_RE.search(s) or UNSAFE_CONTENT_RE.search(s) or re.search(r"\b([a-z]+)\s+\1\b", s, re.IGNORECASE):
+        return ""
+    # Reject bare infinitive dictionary fragments ("to have a bad cough") instead of prepending robotic boilerplate!
+    if s.lower().startswith("to "):
+        return ""
+    words = s.rstrip(".!?").split()
+    if len(words) < 5:
+        return ""
+    # Reject dangling prepositional fragments ("A great deal of.")
+    if words[-1].lower() in ("of", "to", "for", "with", "in", "on", "at", "by", "from", "the", "a", "an"):
+        return ""
+    # Require a genuine finite verb so bare noun/prepositional fragments ("A man of decision.") are rejected
+    if not FINITE_VERB_RE.search(s):
+        return ""
     if s[0].islower():
         s = s[0].upper() + s[1:]
     if s[-1] not in ".!?":
@@ -437,7 +898,9 @@ def parse_anhviet(path: pathlib.Path) -> tuple[dict[str, dict], list[dict], list
                     wc = len(en_clean.split())
                     if current_sub is not None:
                         if 4 <= wc <= 14 and len(en_clean) <= 84:
-                            current_sub["examples"].append((clean_example(en_clean), vi_clean))
+                            ex_cleaned = clean_example(en_clean)
+                            if ex_cleaned:
+                                current_sub["examples"].append((ex_cleaned, vi_clean))
                     else:
                         if 2 <= wc <= 5 and en_clean.lower().startswith("to "):
                             colloc_en = en_clean[3:].strip()
@@ -452,7 +915,9 @@ def parse_anhviet(path: pathlib.Path) -> tuple[dict[str, dict], list[dict], list
                         ):
                             entry_collocs.append((en_clean, vi_clean, False))
                         if 4 <= wc <= 14 and len(en_clean) <= 84:
-                            examples.append((clean_example(en_clean), vi_clean))
+                            ex_cleaned = clean_example(en_clean)
+                            if ex_cleaned:
+                                examples.append((ex_cleaned, vi_clean))
 
         flush_sub()
 
@@ -515,27 +980,36 @@ def cefr_to_stage(cefr: str, is_nawl: bool) -> str:
 
 
 def synthesize_short_example(lemma: str, pos: str, collocation: str) -> str:
-    if collocation and len(collocation) <= 44:
-        if pos == "verb":
-            return f"Many organizations strive to {collocation}."
+    low = lemma.lower()
+    if collocation and len(collocation) <= 44 and not ARCHAIC_OR_TYPO_RE.search(collocation):
+        col_low = collocation.strip()
+        first_tok = col_low.split()[0].lower() if col_low.split() else ""
+        if first_tok in VERB_STARTERS:
+            return f"In daily life, people often {col_low}."
+        if first_tok in ("a", "an", "the", "my", "our", "their", "his", "her"):
+            return f"The article mentions {col_low} as a clear case."
         if pos == "adj":
-            return f"Experts highlighted {collocation} in the report."
+            return f"Recent reports frequently mention {col_low}."
         if pos == "noun":
-            return f"The study closely examined {collocation}."
+            return f"Many reports examine the impact of {col_low}."
     if pos == "verb":
-        return f"Policies often aim to {lemma.lower()} effectively."
+        return f"Careful timing is needed before deciding to {low}."
     if pos == "adj":
-        return f"This remains a {lemma.lower()} factor in IELTS."
+        return f"This pattern reflects a notably {low} trend today."
     if pos == "adv":
-        return f"The trend changed {lemma.lower()} over time."
-    return f"Understanding {lemma.lower()} is essential in context."
+        return f"Global patterns have shifted {low} over the past decade."
+    return f"The idea of {low} comes up often in modern discussions."
 
 
 def main() -> None:
     print("Loading open-licensed IPA dictionaries (en_UK + en_US)...")
-    ipa_uk = load_ipa_dict(RAW / "en_UK.txt")
-    ipa_us = load_ipa_dict(RAW / "en_US.txt")
+    ipa_uk = load_ipa_dict(RAW / "en_UK.txt", apply_uk_overrides=True)
+    ipa_us = load_ipa_dict(RAW / "en_US.txt", apply_uk_overrides=False)
     print(f"  en_UK: {len(ipa_uk):,} | en_US: {len(ipa_us):,}")
+
+    print("Loading Tatoeba CC BY 2.0 real English sentence corpus...")
+    tat_pool, tat_words, tat_bigrams = load_tatoeba_index(RAW / "eng_sentences.tsv.bz2", set(ipa_uk.keys()) - {"tom", "mary", "john", "jane", "donald", "matthew", "mark", "paul", "peter", "bill", "bob", "dan", "ben", "sam", "tim", "joe", "jim", "jack", "nick", "frank", "grace", "rose", "may", "june", "april", "robin", "amber", "harry", "george", "henry", "david", "james", "mike", "alice", "sarah", "kate", "lisa", "sue", "ann", "kim", "ted", "max", "fred", "trump", "biden", "obama"})
+    print(f"  tatoeba clean sentences: {len(tat_pool):,} | indexed words: {len(tat_words):,}")
 
     print("Parsing anhviet109K.txt (Ho Ngoc Duc FVDP)...")
     av_map, av_phrasals, av_collocs = parse_anhviet(RAW / "anhviet109K.txt")
@@ -565,6 +1039,8 @@ def main() -> None:
 
     cefr_entries: list[tuple[str, str, str]] = []
     seen_hw_pos: set[tuple[str, str]] = set()
+    cefr_level_num = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}
+    min_cefr_by_word: dict[str, str] = {}
     for fname in ("cefrj-vocabulary-profile-1.5.csv", "octanove-vocabulary-profile-c1c2-1.0.csv"):
         with (RAW / fname).open("r", encoding="utf-8", errors="replace") as f:
             reader = csv.DictReader(f)
@@ -573,6 +1049,9 @@ def main() -> None:
                 pos_raw = (row.get("pos") or "").strip().lower()
                 cefr = (row.get("CEFR") or "").strip().upper()
                 hw = hw_raw.split("/")[0].strip().lower()
+                if hw and cefr in cefr_level_num:
+                    if hw not in min_cefr_by_word or cefr_level_num[cefr] < cefr_level_num[min_cefr_by_word[hw]]:
+                        min_cefr_by_word[hw] = cefr
                 if not hw or " " in hw or not re.fullmatch(r"[a-z]{3,20}", hw):
                     continue
                 if hw in SKIP_SINGLE_WORDS:
@@ -600,13 +1079,38 @@ def main() -> None:
     seen_keys: set[str] = set()
     word_stage_counts = Counter()
 
-    # Keep the 5 Phase 1 gold seed words at the very top of the curriculum (ranks 1..5)
+    # Curated Gold IELTS Core Words at the top of the curriculum (ranks 1..30)
     gold_phase1 = [
-        ("Significant", "adj", "/sɪɡˈnɪf.ɪ.kənt/", "/sɪɡˈnɪf.ə.kənt/", "Đáng kể, quan trọng", "A significant improvement.", "significant impact", "intermediate", "B2", "Science", 1),
-        ("Maintain", "verb", "/meɪnˈteɪn/", "/meɪnˈteɪn/", "Duy trì, giữ vững", "It is vital to maintain balance.", "maintain standards", "intermediate", "B2", "Work", 2),
-        ("Sustainable", "adj", "/səˈsteɪ.nə.bəl/", "/səˈsteɪ.nə.bəl/", "Bền vững, lâu dài", "Cities need sustainable transport.", "sustainable growth", "academic", "B2", "Environment", 3),
-        ("Mitigate", "verb", "/ˈmɪt.ɪ.ɡeɪt/", "/ˈmɪt.ə.ɡeɪt/", "Giảm thiểu, làm dịu bớt", "Policies help mitigate climate risks.", "mitigate the effects", "academic", "C1", "Environment", 4),
-        ("Ubiquitous", "adj", "/juːˈbɪk.wɪ.təs/", "/juːˈbɪk.wə.təs/", "Phổ biến khắp nơi", "Smartphones have become ubiquitous.", "ubiquitous technology", "advanced", "C1", "Technology", 5),
+        ("Significant", "adj", "/sɪɡˈnɪf.ɪ.kənt/", "/sɪɡˈnɪf.ə.kənt/", "Đáng kể, quan trọng", "Solar power brought a significant drop in costs.", "significant impact", "intermediate", "B2", "Science", 1),
+        ("Maintain", "verb", "/meɪnˈteɪn/", "/meɪnˈteɪn/", "Duy trì, giữ vững", "It is vital to maintain a healthy work-life balance.", "maintain standards", "intermediate", "B2", "Work", 2),
+        ("Sustainable", "adj", "/səˈsteɪ.nə.bəl/", "/səˈsteɪ.nə.bəl/", "Bền vững, lâu dài", "Cities need sustainable public transport systems.", "sustainable growth", "academic", "B2", "Environment", 3),
+        ("Mitigate", "verb", "/ˈmɪt.ɪ.ɡeɪt/", "/ˈmɪt.ə.ɡeɪt/", "Giảm thiểu, làm dịu bớt", "Coastal forests help mitigate climate risks.", "mitigate the effects", "academic", "C1", "Environment", 4),
+        ("Ubiquitous", "adj", "/juːˈbɪk.wɪ.təs/", "/juːˈbɪk.wə.təs/", "Phổ biến khắp nơi", "Smartphones have become ubiquitous in daily life.", "ubiquitous technology", "advanced", "C1", "Technology", 5),
+        ("Substantial", "adj", "/səbˈstæn.ʃəl/", "/səbˈstæn.ʃəl/", "Đáng kể, lớn lao", "The project requires substantial government funding.", "substantial progress", "academic", "B2", "Economy", 6),
+        ("Allocate", "verb", "/ˈæl.ə.keɪt/", "/ˈæl.ə.keɪt/", "Phân bổ, cấp phát", "Schools should allocate more funds to science labs.", "allocate resources", "academic", "C1", "Economy", 7),
+        ("Inevitable", "adj", "/ɪnˈev.ɪ.tə.bəl/", "/ɪnˈev.ə.tə.bəl/", "Không thể tránh khỏi", "Some job shifts are inevitable as AI evolves.", "inevitable consequence", "academic", "B2", "Society", 8),
+        ("Deteriorate", "verb", "/dɪˈtɪə.ri.ə.reɪt/", "/dɪˈtɪr.i.ə.reɪt/", "Xấu đi, suy thoái", "Air quality tends to deteriorate during dry winters.", "deteriorate rapidly", "academic", "C1", "Environment", 9),
+        ("Exacerbate", "verb", "/ɪɡˈzæs.ə.beɪt/", "/ɪɡˈzæs.ər.beɪt/", "Làm trầm trọng thêm", "Traffic congestion can exacerbate urban air pollution.", "exacerbate the problem", "advanced", "C1", "Society", 10),
+        ("Prevalent", "adj", "/ˈprev.əl.ənt/", "/ˈprev.əl.ənt/", "Phổ biến, thịnh hành", "Remote work has become prevalent across tech firms.", "increasingly prevalent", "academic", "C1", "Work", 11),
+        ("Comprehensive", "adj", "/ˌkɒm.prɪˈhen.sɪv/", "/ˌkɑːm.prəˈhen.sɪv/", "Toàn diện, đầy đủ", "Cities need a comprehensive plan for waste recycling.", "comprehensive strategy", "academic", "B2", "Society", 12),
+        ("Resilient", "adj", "/rɪˈzɪl.jənt/", "/rɪˈzɪl.jənt/", "Kiên cường, phục hồi nhanh", "Local communities proved resilient after the flood.", "resilient economy", "advanced", "C1", "Society", 13),
+        ("Implement", "verb", "/ˈɪm.plɪ.ment/", "/ˈɪm.plə.ment/", "Triển khai, thực thi", "Officials plan to implement stricter safety rules.", "implement a policy", "academic", "B2", "Society", 14),
+        ("Undermine", "verb", "/ˌʌn.dəˈmaɪn/", "/ˌʌn.dərˈmaɪn/", "Làm suy yếu, xói mòn", "Fake news can seriously undermine public trust.", "undermine confidence", "academic", "C1", "Media", 15),
+        ("Advocate", "verb", "/ˈæd.və.keɪt/", "/ˈæd.və.keɪt/", "Ủng hộ, đề xướng", "Many doctors advocate preventive healthcare programs.", "advocate reform", "academic", "C1", "Health", 16),
+        ("Fluctuate", "verb", "/ˈflʌk.tʃu.eɪt/", "/ˈflʌk.tʃu.eɪt/", "Dao động, biến động", "Fuel prices often fluctuate during global crises.", "fluctuate sharply", "academic", "C1", "Economy", 17),
+        ("Vulnerable", "adj", "/ˈvʌl.nər.ə.bəl/", "/ˈvʌl.nər.ə.bəl/", "Dễ bị tổn thương", "Elderly residents are most vulnerable to heatwaves.", "vulnerable groups", "intermediate", "B2", "Health", 18),
+        ("Enhance", "verb", "/ɪnˈhɑːns/", "/ɪnˈhæns/", "Nâng cao, tăng cường", "Interactive labs greatly enhance student engagement.", "enhance productivity", "academic", "B2", "Education", 19),
+        ("Viable", "adj", "/ˈvaɪ.ə.bəl/", "/ˈvaɪ.ə.bəl/", "Khả thi, có thể thực hiện", "Hydrogen trains offer a viable green alternative.", "viable solution", "advanced", "C1", "Technology", 20),
+        ("Coherent", "adj", "/kəʊˈhɪə.rənt/", "/koʊˈhɪr.ənt/", "Mạch lạc, chặt chẽ", "A strong essay presents a coherent argument.", "coherent argument", "academic", "C1", "Education", 21),
+        ("Detrimental", "adj", "/ˌdet.rɪˈmen.təl/", "/ˌdet.rəˈmen.təl/", "Có hại, gây bất lợi", "Chronic lack of sleep is detrimental to memory.", "detrimental effect", "advanced", "C1", "Health", 22),
+        ("Infrastructure", "noun", "/ˈɪn.frə.strʌk.tʃər/", "/ˈɪn.frə.strʌk.tʃər/", "Cơ sở hạ tầng", "Modern rail infrastructure eases road congestion.", "transport infrastructure", "academic", "B2", "Transportation", 23),
+        ("Unprecedented", "adj", "/ʌnˈpres.ɪ.den.tɪd/", "/ʌnˈpres.ə.den.tɪd/", "Chưa từng có tiền lệ", "AI tools are growing at an unprecedented pace.", "unprecedented scale", "advanced", "C1", "Technology", 24),
+        ("Pragmatic", "adj", "/præɡˈmæt.ɪk/", "/præɡˈmæt.ɪk/", "Thực tế, thực dụng", "Policymakers adopted a pragmatic approach to reform.", "pragmatic approach", "advanced", "C1", "Work", 25),
+        ("Tutor", "noun", "/ˈtjuː.tə/", "/ˈtuː.tər/", "Gia sư, trợ giảng đại học", "University students meet their academic tutor weekly.", "private tutor", "intermediate", "B2", "Education", 26),
+        ("Proliferate", "verb", "/prəˈlɪf.ər.eɪt/", "/prəˈlɪf.ə.reɪt/", "Gia tăng nhanh chóng, lan rộng", "Electric charging stations have proliferated across cities.", "proliferate rapidly", "advanced", "C1", "Technology", 27),
+        ("Discrepancy", "noun", "/dɪˈskrep.ən.si/", "/dɪˈskrep.ən.si/", "Sự khác biệt, không nhất quán", "Auditors found a wide discrepancy in the budget figures.", "wide discrepancy", "academic", "C1", "Economy", 28),
+        ("Ambiguous", "adj", "/æmˈbɪɡ.ju.əs/", "/æmˈbɪɡ.ju.əs/", "Mơ hồ, không rõ ràng", "Vague laws often lead to ambiguous interpretations.", "ambiguous language", "academic", "C1", "Society", 29),
+        ("Catalyst", "noun", "/ˈkæt.əl.ɪst/", "/ˈkæt.əl.ɪst/", "Chất xúc tác, nhân tố thúc đẩy", "High-speed rail acted as a catalyst for regional growth.", "catalyst for change", "advanced", "C1", "Transportation", 30),
     ]
     seen_single_lemmas: set[str] = set()
     for lemma, pos, uk, us, vi, ex, col, stage, cefr, topic, rank in gold_phase1:
@@ -636,30 +1140,41 @@ def main() -> None:
         })
         word_stage_counts[stage] += 1
 
-    def word_priority(entry: tuple[str, str, str]) -> tuple[int, int, int, str]:
+    def word_priority(entry: tuple[str, str, str]) -> tuple[int, int, int, int, str]:
         hw, pos, cefr = entry
         is_ngsl = hw in ngsl_rank
         is_nawl = hw in nawl_families
-        # High-frequency NGSL words at B1/B2/C1 come first (most practical IELTS words),
-        # followed by NAWL academic words, then remaining NGSL A2, then C1/C2 specialized words.
-        if is_ngsl and cefr in ("B1", "B2", "C1"):
+        true_cefr = min_cefr_by_word.get(hw, cefr)
+        av = av_map.get(hw)
+        stem = hw if len(hw) <= 4 else hw[:4]
+        has_real_ex = 0 if (av and any(stem in e[0].lower() and len(e[0]) <= 95 for e in av["examples"])) else 1
+        # Bucket 0: High-frequency NGSL words whose TRUE minimum CEFR is B2/C1 (core IELTS heavy-hitters!)
+        # Bucket 1: High-frequency NGSL words whose TRUE minimum CEFR is B1 (practical intermediate)
+        # Bucket 2: NAWL academic & Octanove C1 words (with real examples prioritized first)
+        # Bucket 3: Foundation A2 words
+        # Bucket 4: Specialized C2 / remaining words
+        if is_ngsl and true_cefr in ("B2", "C1"):
             bucket = 0
-        elif is_nawl:
+        elif is_ngsl and true_cefr == "B1":
             bucket = 1
-        elif is_ngsl:
+        elif (is_nawl or true_cefr in ("B2", "C1")) and true_cefr not in ("A1", "A2"):
             bucket = 2
-        else:
+        elif true_cefr == "A2":
             bucket = 3
-        cefr_order = {"B2": 0, "B1": 1, "C1": 2, "A2": 3, "C2": 4, "A1": 5}.get(cefr, 5)
+        elif true_cefr == "C2":
+            bucket = 4
+        else:
+            bucket = 5
+        cefr_order = {"B2": 0, "C1": 1, "B1": 2, "A2": 3, "C2": 4, "A1": 5}.get(true_cefr, 5)
         pos_order = {"verb": 0, "adj": 1, "noun": 2, "adv": 3}.get(pos, 4)
-        rank = ngsl_rank.get(hw, 5000)
-        return (bucket, rank, cefr_order, f"{pos_order}:{hw}")
+        rank = ngsl_rank.get(hw, 3500)
+        return (bucket, has_real_ex, rank, cefr_order, f"{pos_order}:{hw}")
 
     stage_targets = {
-        "foundation": 600,
-        "intermediate": 740,
-        "academic": 650,
-        "advanced": 520,
+        "foundation": 680,
+        "intermediate": 880,
+        "academic": 760,
+        "advanced": 620,
     }
 
     cefr_entries.sort(key=word_priority)
@@ -667,12 +1182,12 @@ def main() -> None:
     word_rank_counter = 500
 
     for idx, (hw, pos, cefr) in enumerate(cefr_entries):
-        if hw in seen_single_lemmas:
+        if hw in seen_single_lemmas or UNSAFE_CONTENT_RE.search(hw):
             continue
         is_nawl = hw in nawl_families
         stage = cefr_to_stage(cefr, is_nawl)
         # Allow high-value C1 Octanove academic words to populate Academic stage once NAWL is filled
-        if cefr == "C1" and stage == "advanced" and word_stage_counts["academic"] < 520:
+        if cefr == "C1" and stage == "advanced" and word_stage_counts["academic"] < 620:
             stage = "academic"
         if word_stage_counts[stage] >= stage_targets[stage]:
             continue
@@ -691,17 +1206,17 @@ def main() -> None:
         senses = av["pos_senses"].get(pos)
         if not senses:
             continue
-        vi_short = senses[0]
+        vi_short = VI_MEANING_OVERRIDES.get(hw, senses[0])
         if len(vi_short) < 2 or len(vi_short) > 55:
             continue
-        vi_detail = "; ".join(senses[:3])[:180]
+        vi_detail = "; ".join(([vi_short] + [s for s in senses[:3] if s != vi_short])[:3])[:180]
 
         colloc = ""
         if av["collocations"]:
             raw_col = av["collocations"][0][0]
-            if len(raw_col) <= 44 and hw[:4] in raw_col.lower():
+            if len(raw_col) <= 44 and hw[:4] in raw_col.lower() and not ARCHAIC_OR_TYPO_RE.search(raw_col):
                 colloc = raw_col
-            for c_en, c_vi, is_vp in av["collocations"][:2]:
+            for c_en, c_vi, is_vp in av["collocations"][:6]:
                 if len(c_en) <= 42 and 2 <= len(c_vi) <= 52 and not any(ch.isdigit() for ch in c_en):
                     extracted_from_words_collocs.append({
                         "phrase": c_en,
@@ -712,22 +1227,25 @@ def main() -> None:
                         "anchor_word": hw,
                     })
 
+        # Strictly require an AUTHENTIC human-written sentence (Tatoeba CC-BY 2.0 or verified FVDP)!
+        # ZERO robotic boilerplate templates allowed!
         stem = hw if len(hw) <= 4 else hw[:4]
-        matched_ex = next(
-            ((e_en, e_vi) for (e_en, e_vi) in av["examples"] if stem in e_en.lower() and len(e_en) <= 95),
-            None,
-        )
-        if matched_ex:
-            ex_en, ex_vi = matched_ex
+        tat_ex = find_tatoeba_word_sentence(hw, pos, tat_pool, tat_words)
+        if tat_ex and len(tat_ex) <= 95:
+            ex_en, ex_vi = tat_ex, ""
+            ex_source = "Tatoeba"
         else:
-            ex_en = synthesize_short_example(hw, pos, colloc if stem in colloc.lower() else "")
-            ex_vi = ""
+            matched_ex = next(
+                ((e_en, e_vi) for (e_en, e_vi) in av["examples"] if stem in e_en.lower() and len(e_en) <= 95),
+                None,
+            )
+            if not matched_ex:
+                continue
+            ex_en, ex_vi = matched_ex
+            ex_source = "FVDP"
 
-        if len(ex_en) > 95 or stem not in ex_en.lower():
-            ex_en = synthesize_short_example(hw, pos, "")
-            ex_vi = ""
-
-        topic = classify_topic(f"{hw} {ngsl_def.get(hw, '')} {vi_detail} {ex_en}", idx)
+        topic_blob = f"{hw} {ngsl_def.get(hw, '')} {vi_detail} {ex_en}"
+        topic = classify_topic(topic_blob, idx)
         word_rank_counter += 1
         freq_rank = word_rank_counter
 
@@ -751,7 +1269,7 @@ def main() -> None:
             "cefr_ref": cefr,
             "topic": topic,
             "frequency_rank": freq_rank,
-            "source": "NAWL/CEFR-J/FVDP/ipa-dict" if is_nawl else "NGSL/CEFR-J/FVDP/ipa-dict",
+            "source": f"{'NAWL' if is_nawl else 'NGSL'}/CEFR-J/FVDP/{ex_source}/ipa-dict",
             "verification_status": "verified",
             "word_family": nawl_families.get(hw, []),
         })
@@ -835,6 +1353,8 @@ def main() -> None:
             break
         phrase = c["phrase"].strip()
         norm = phrase.lower()
+        if ARCHAIC_OR_TYPO_RE.search(norm) or UNSAFE_CONTENT_RE.search(norm):
+            continue
         if "one's" in norm or "sb" in norm.split() or "sth" in norm.split():
             continue
         if norm.split()[-1] in ("to", "of", "for", "with", "in", "on", "at", "by", "from"):
@@ -851,13 +1371,11 @@ def main() -> None:
         vi_short = c["meaning_vi"]
         if len(vi_short) < 3 or len(vi_short) > 55:
             continue
-        if c.get("is_verb_phrase"):
-            ex_en = f"People often need to {norm}."
-        else:
-            ex_en = f"The report highlights {norm} clearly."
-        if len(ex_en) > 95:
+        # Only admit extracted collocations that have a REAL human sentence from Tatoeba!
+        ex_en = find_tatoeba_phrase_sentence(norm, tat_pool, tat_bigrams)
+        if not ex_en or len(ex_en) > 95:
             continue
-        topic = classify_topic(f"{norm} {vi_short} {c['anchor_word']}", idx)
+        topic = classify_topic(f"{norm} {vi_short} {c['anchor_word']} {ex_en}", idx)
         seen_keys.add(ckey)
         colloc_count += 1
         items.append({
@@ -877,8 +1395,8 @@ def main() -> None:
             "cefr_ref": c["cefr"],
             "topic": topic,
             "frequency_rank": 2000 + colloc_count,
-            "source": "FVDP/ipa-dict",
-            "verification_status": "curated",
+            "source": "FVDP/Tatoeba/ipa-dict",
+            "verification_status": "verified",
             "word_family": [],
         })
 
@@ -886,10 +1404,12 @@ def main() -> None:
         if colloc_count >= target_collocs:
             break
         norm = c["phrase"].strip().lower()
-        if len(norm) < 6 or len(norm) > 32:
+        if len(norm) < 6 or len(norm) > 32 or ARCHAIC_OR_TYPO_RE.search(norm) or UNSAFE_CONTENT_RE.search(norm):
             continue
         toks = norm.split()
-        if not all(t in ngsl_rank or t in nawl_families for t in toks):
+        if not all(re.fullmatch(r"[a-z]{2,18}", t) for t in toks):
+            continue
+        if not any(t in ngsl_rank or t in nawl_families or t in min_cefr_by_word for t in toks):
             continue
         ckey = f"{norm}::collocation"
         if ckey in seen_keys:
@@ -901,9 +1421,9 @@ def main() -> None:
         vi_short = c["meaning_vi"]
         if len(vi_short) < 3 or len(vi_short) > 55:
             continue
-        ex_en = c["examples"][0][0] if c["examples"] else f"The report discusses {norm} clearly."
-        if len(ex_en) > 95:
-            ex_en = f"The report discusses {norm} clearly."
+        ex_en = c["examples"][0][0] if c["examples"] else find_tatoeba_phrase_sentence(norm, tat_pool, tat_bigrams)
+        if not ex_en or len(ex_en) > 95:
+            continue
         topic = classify_topic(f"{norm} {vi_short} {ex_en}", idx)
         stage = "intermediate" if colloc_count % 2 == 0 else "academic"
         cefr = "B2" if stage == "intermediate" else "C1"
@@ -926,13 +1446,13 @@ def main() -> None:
             "cefr_ref": cefr,
             "topic": topic,
             "frequency_rank": 2600 + colloc_count,
-            "source": "FVDP/NGSL/ipa-dict",
-            "verification_status": "curated",
+            "source": "FVDP/Tatoeba/ipa-dict",
+            "verification_status": "verified",
             "word_family": [],
         })
     print(f"Total IELTS collocations added: {colloc_count}")
 
-    # 4. Real Phrasal Verbs (~340) extracted from anhviet109K nested '!' entries & headwords
+    # 4. Real Phrasal Verbs (~340) — STRICTLY backed by authentic FVDP or Tatoeba human sentences!
     pv_count = 0
     target_pvs = 340
     av_phrasals.sort(
@@ -946,7 +1466,7 @@ def main() -> None:
         if pv_count >= target_pvs:
             break
         norm = pv["phrase"].strip().lower()
-        if len(norm) > 28:
+        if len(norm) > 28 or ARCHAIC_OR_TYPO_RE.search(norm) or UNSAFE_CONTENT_RE.search(norm):
             continue
         ckey = f"{norm}::phrasal_verb"
         if ckey in seen_keys:
@@ -955,12 +1475,12 @@ def main() -> None:
         us = compose_phrase_ipa(norm, ipa_us, ipa_uk)
         if not uk or not us:
             continue
-        vi_short = pv["meaning_vi"]
+        vi_short = VI_MEANING_OVERRIDES.get(norm, pv["meaning_vi"])
         if len(vi_short) < 2 or len(vi_short) > 55:
             continue
-        ex_en = pv["examples"][0][0] if pv["examples"] else f"Teams often need to {norm} carefully."
-        if len(ex_en) > 95:
-            ex_en = f"Teams often need to {norm} carefully."
+        ex_en = pv["examples"][0][0] if pv["examples"] else find_tatoeba_phrase_sentence(norm, tat_pool, tat_bigrams)
+        if not ex_en or len(ex_en) > 95:
+            continue
         topic = classify_topic(f"{norm} {vi_short} {ex_en}", idx)
         stage = "foundation" if pv_count < 90 else ("intermediate" if pv_count < 240 else "academic")
         cefr = "B1" if stage == "foundation" else ("B2" if stage == "intermediate" else "C1")
@@ -983,15 +1503,15 @@ def main() -> None:
             "cefr_ref": cefr,
             "topic": topic,
             "frequency_rank": 1500 + pv_count,
-            "source": "FVDP/ipa-dict",
-            "verification_status": "verified" if pv["examples"] else "curated",
+            "source": "FVDP/Tatoeba/ipa-dict",
+            "verification_status": "verified",
             "word_family": [],
         })
     print(f"Total phrasal verbs added: {pv_count}")
 
     payload = {
-        "pack_version": "ielts_core_v1_2",
-        "license": "CC BY-SA 4.0 / GFDL (see docs/DATA_LICENSES.md)",
+        "pack_version": "ielts_core_v1_8",
+        "license": "CC BY-SA 4.0 / CC BY 2.0 / GFDL (see docs/DATA_LICENSES.md)",
         "total_items": len(items),
         "items": items,
     }

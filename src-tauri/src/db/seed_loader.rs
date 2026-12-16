@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::db::migrations::DbError;
 
-pub const CORE_PACK_VERSION: &str = "ielts_core_v1_2";
+pub const CORE_PACK_VERSION: &str = "ielts_core_v1_8";
 const EMBEDDED_CORE_GZ: &[u8] = include_bytes!("../../resources/ielts_core_v1.json.gz");
 
 #[derive(Debug, Deserialize)]
@@ -152,8 +152,8 @@ pub fn ensure_core_dataset_seeded(conn: &Connection) -> Result<usize, DbError> {
             }
         }
 
-        // Non-destructively prune obsolete unstudied core rows from earlier pack versions
-        // (NEVER removes custom words, favorites, exposed/priming words, or any reviewed word!)
+        // Non-destructively prune obsolete unreviewed core rows from earlier pack versions
+        // (NEVER removes custom words, favorites, or any word with reps > 0!)
         let active_keys: std::collections::HashSet<&str> = pack
             .items
             .iter()
@@ -166,9 +166,7 @@ pub fn ensure_core_dataset_seeded(conn: &Connection) -> Result<usize, DbError> {
                  LEFT JOIN user_word_state u ON u.word_id = w.id
                  WHERE w.is_custom = 0
                    AND COALESCE(u.is_favorite, 0) = 0
-                   AND COALESCE(u.reps, 0) = 0
-                   AND COALESCE(u.exposure_count, 0) = 0
-                   AND COALESCE(u.status, 'unseen') = 'unseen'",
+                   AND COALESCE(u.reps, 0) = 0",
             )?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
             rows.filter_map(|r| r.ok()).collect()

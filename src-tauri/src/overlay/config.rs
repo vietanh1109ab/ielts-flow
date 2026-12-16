@@ -115,6 +115,7 @@ pub struct AppSettings {
     pub theme: FrameTheme,
     pub color_scheme: ColorScheme,
     pub opacity: f32,
+    pub border_opacity: f32,
     pub vocab_mode: VocabDisplayMode,
     pub rotation_interval_sec: u32,
     pub interactive_timeout_sec: u32,
@@ -132,6 +133,8 @@ pub struct AppSettings {
     pub ai_config: AiConfig,
     pub placement_completed: bool,
     pub unified_single_overlay_v2: bool,
+    pub borderless_frosted_v3: bool,
+    pub crisp_frosted_v4: bool,
     pub learning_mode: LearningModeConfig,
     pub vocab_overlay: OverlayPlacement,
     pub review_overlay: OverlayPlacement,
@@ -142,7 +145,8 @@ impl Default for AppSettings {
         Self {
             theme: FrameTheme::ChibiFoxBubble,
             color_scheme: ColorScheme::Dark,
-            opacity: 0.0,
+            opacity: 0.93,
+            border_opacity: 0.0,
             vocab_mode: VocabDisplayMode::Compact,
             rotation_interval_sec: 150,
             interactive_timeout_sec: 45,
@@ -160,14 +164,16 @@ impl Default for AppSettings {
             ai_config: AiConfig::default(),
             placement_completed: false,
             unified_single_overlay_v2: true,
+            borderless_frosted_v3: true,
+            crisp_frosted_v4: true,
             learning_mode: LearningModeConfig::default(),
             vocab_overlay: OverlayPlacement {
                 monitor_id: None,
                 anchor: AnchorCorner::TopLeft,
                 offset_x: 18.0,
                 offset_y: 18.0,
-                width: 396.0,
-                height: 224.0,
+                width: 416.0,
+                height: 220.0,
                 visible: true,
                 position_locked: false,
             },
@@ -247,9 +253,9 @@ impl VocabDisplayMode {
     pub fn recommended_logical_size(self, theme: FrameTheme) -> (f64, f64) {
         match theme {
             FrameTheme::ChibiFoxBubble => match self {
-                VocabDisplayMode::Micro => (332.0, 146.0),
-                VocabDisplayMode::Compact => (382.0, 224.0),
-                VocabDisplayMode::Full => (398.0, 256.0),
+                VocabDisplayMode::Micro => (348.0, 148.0),
+                VocabDisplayMode::Compact => (416.0, 220.0),
+                VocabDisplayMode::Full => (432.0, 256.0),
             },
             FrameTheme::ChamferHud => match self {
                 VocabDisplayMode::Micro => (294.0, 140.0),

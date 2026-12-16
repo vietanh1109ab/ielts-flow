@@ -302,6 +302,25 @@ pub fn run() {
                 }
             });
 
+            // Optional CLI triggers (`--open-quiz` / `--open-studio`) for quick desktop shortcuts & QA verification
+            let open_quiz_arg = std::env::args().any(|a| a == "--open-quiz");
+            let open_studio_arg = std::env::args().any(|a| a == "--open-studio");
+            if open_quiz_arg || open_studio_arg {
+                let cli_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+                    if open_studio_arg {
+                        let _ = crate::commands::control_center::open_control_center_window(
+                            &cli_app,
+                            Some("studio".to_string()),
+                        );
+                    }
+                    if open_quiz_arg {
+                        let _ = trigger_open_review(&cli_app, None, true);
+                    }
+                });
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

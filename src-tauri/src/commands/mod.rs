@@ -48,7 +48,8 @@ use crate::windows_native::overlay_style::{
 pub const STATE_SYNC_EVENT: &str = "ieltsflow://state-sync";
 pub const VOCAB_WINDOW_LABEL: &str = "vocab-overlay";
 pub const REVIEW_WINDOW_LABEL: &str = "review-overlay";
-const REVIEW_FEEDBACK_HOLD_MS: u64 = 1050;
+const REVIEW_FEEDBACK_HOLD_CORRECT_MS: u64 = 1100;
+const REVIEW_FEEDBACK_HOLD_WRONG_MS: u64 = 2400;
 static VOCAB_CURRENTLY_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize)]
@@ -402,8 +403,9 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
     // without overwriting the user's preferred passive vocab size!
     let mut effective_placement = payload.settings.vocab_overlay.clone();
     if review_visible_now {
-        effective_placement.width = effective_placement.width.max(392.0);
-        effective_placement.height = effective_placement.height.max(276.0);
+        let is_cloud = payload.settings.theme == crate::overlay::config::FrameTheme::FrostedCloud;
+        effective_placement.width = effective_placement.width.max(if is_cloud { 456.0 } else { 424.0 });
+        effective_placement.height = effective_placement.height.max(if is_cloud { 318.0 } else { 286.0 });
     }
     let vocab_rect = compute_clamped_rect(&effective_placement, &monitors);
 
@@ -481,10 +483,10 @@ fn spawn_review_auto_hide_timer(app: &AppHandle, gen_token: u64, timeout_sec: u3
     });
 }
 
-fn spawn_review_feedback_close_timer(app: &AppHandle, gen_token: u64) {
+fn spawn_review_feedback_close_timer(app: &AppHandle, gen_token: u64, hold_ms: u64) {
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(REVIEW_FEEDBACK_HOLD_MS)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(hold_ms)).await;
         let closed = {
             let managed = app_clone.state::<ManagedAppState>();
             let mut rt = managed.runtime.lock().expect("runtime lock");
@@ -1128,13 +1130,16 @@ pub fn resize_overlay_by(
     label: String,
     delta_width: f64,
     delta_height: f64,
+    persist: Option<bool>,
 ) -> Result<UiSyncPayload, String> {
     let (resized, payload) =
         apply_resize_overlay_inner(&state, &label, delta_width, delta_height);
     if !resized {
         return Ok(payload);
     }
-    persist_current_settings(&state)?;
+    if persist.unwrap_or(true) {
+        persist_current_settings(&state)?;
+    }
     refresh_interactive_deadline(&app);
     Ok(sync_windows_and_broadcast(&app))
 }
@@ -1340,15 +1345,27 @@ pub fn submit_review_answer(
         (QuestionType::SelfRecall, FsrsRating::Hard) => "Nhớ mang máng · Ôn sớm (30p)".to_string(),
         (QuestionType::SelfRecall, FsrsRating::Easy) => "Quá dễ · Tăng giãn cách dài".to_string(),
         (QuestionType::SelfRecall, FsrsRating::Good) => "Đã nhớ · Đã cập nhật FSRS".to_string(),
-        (_, FsrsRating::Again) => "Chưa nhớ · Sẽ ôn lại sau 5 phút".to_string(),
+        (_, FsrsRating::Again) => {
+            if !active_question.meaning_vi.is_empty() {
+                format!("Đáp án: {} · Ôn lại sau 5p", active_question.meaning_vi)
+            } else {
+                "Chưa nhớ · Sẽ ôn lại sau 5 phút".to_string()
+            }
+        }
         (_, FsrsRating::Hard) if used_hint => "Đúng (có gợi ý) · Đã lưu FSRS".to_string(),
         (_, FsrsRating::Hard) => "Đúng (nhớ chậm) · Ôn sớm hơn".to_string(),
         _ => "Chính xác · Đã lưu FSRS".to_string(),
     };
 
-    // Unregister ephemeral hotkeys immediately and broadcast updated daily progress while holding card 1.05s
+    let hold_ms = if verified_correct {
+        REVIEW_FEEDBACK_HOLD_CORRECT_MS
+    } else {
+        REVIEW_FEEDBACK_HOLD_WRONG_MS
+    };
+
+    // Unregister ephemeral hotkeys immediately and broadcast updated daily progress while holding feedback
     let _ = sync_windows_and_broadcast(&app);
-    spawn_review_feedback_close_timer(&app, feedback_gen);
+    spawn_review_feedback_close_timer(&app, feedback_gen, hold_ms);
 
     Ok(ReviewSubmissionResult {
         accepted: true,

@@ -26,6 +26,23 @@ BANNED_STOPWORDS = {
     "that", "this", "these", "those", "there", "here", "when", "where", "why", "how",
     "yeah", "very", "just", "then", "now", "all", "about", "more", "pause", "unclear",
 }
+UNSAFE_CONTENT_RE = re.compile(
+    r"\b("
+    r"slut|whore|bitch|bastard|fuck|fucker|fucking|shit|shitty|crap|asshole|dick|cock|pussy|cunt|"
+    r"sex|sexual|sexually|sexy|rape|raped|raping|rapist|masturbate|masturbates|masturbation|"
+    r"penis|vagina|vulva|clitoris|nipple|nipples|orgasm|ejaculate|sperm|semen|erotic|fetish|"
+    r"nude|naked|undress|undressed|intercourse|condom|incest|molest|pedophile|crotch|groin|"
+    r"anus|rectum|genital|genitals|scrotum|testicle|solar plexus|hook up|make love|"
+    r"torture|tortured|torturing|terrorist|terrorists|murder|murderer|suicide|stab|stabbed|"
+    r"massacre|slaughter|decapitate|robber|kidnap|hostage|strangle|heroin|cocaine|overdose|"
+    r"firedrake|supervillain|vampire|zombie|slob"
+    r")\b",
+    re.IGNORECASE,
+)
+ROBOTIC_EX_RE = re.compile(
+    r"(^It is important to |Effective policies aim to|Careful timing is needed|The idea of .+ comes up|This pattern reflects a notably|Global patterns have shifted|The report highlights|The report discusses|Teams often need to|People often need to|important element of a good life in pigs)",
+    re.IGNORECASE,
+)
 
 
 def main() -> int:
@@ -76,7 +93,7 @@ def main() -> int:
                 errors.append(f"Row {i}: example_en missing word stem {stem!r} for {lemma!r}: {ex!r}")
         if "//" in vi or "to t." in vi.lower() or "before n." in vi.lower() or vi.startswith("+"):
             errors.append(f"Row {i}: raw dictionary markup leaked in meaning_vi_short: {vi!r}")
-        if vi.count("(") != vi.count(")") or "((" in vi or "(cũng)" in vi.lower():
+        if vi.count("(") != vi.count(")") or "((" in vi or "(cũng)" in vi.lower() or "( & )" in vi:
             errors.append(f"Row {i}: malformed or nested parenthesis leaked in meaning_vi_short: {vi!r}")
 
         if not lemma or len(lemma) > 64:
@@ -101,6 +118,12 @@ def main() -> int:
             errors.append(f"Row {i}: invalid example_en length ({len(ex)}) for {lemma!r}: {ex!r}")
         if HTML_RE.search(vi) or HTML_RE.search(ex) or HTML_RE.search(lemma):
             errors.append(f"Row {i}: HTML markup leaked in {lemma!r}")
+        if UNSAFE_CONTENT_RE.search(lemma) or UNSAFE_CONTENT_RE.search(ex):
+            errors.append(f"Row {i}: NSFW/unsafe workplace content in {lemma!r}: {ex!r}")
+        if ROBOTIC_EX_RE.search(ex):
+            errors.append(f"Row {i}: robotic template example in {lemma!r}: {ex!r}")
+        if any(bad_ch in ipa_uk for bad_ch in ("'", ":", "ɛ", "ɐ", "ɹ", "ɫ")) or "ˈeɪ " in ipa_uk:
+            errors.append(f"Row {i}: non-Oxford IPA symbol in {lemma!r}: {ipa_uk!r}")
 
         by_stage[stage] += 1
         by_topic[topic] += 1

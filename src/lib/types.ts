@@ -82,6 +82,7 @@ export interface AppSettings {
   theme: FrameTheme;
   colorScheme: ColorScheme;
   opacity: number;
+  borderOpacity: number;
   vocabMode: VocabDisplayMode;
   rotationIntervalSec: number;
   interactiveTimeoutSec: number;
@@ -296,6 +297,7 @@ export interface StudioSettingsPatch {
   theme?: FrameTheme;
   colorScheme?: ColorScheme;
   opacity?: number;
+  borderOpacity?: number;
   vocabMode?: VocabDisplayMode;
   rotationIntervalSec?: number;
   reviewIntervalMin?: number;

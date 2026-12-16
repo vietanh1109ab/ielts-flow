@@ -8,30 +8,33 @@
 
 ## Tính năng chính
 
-### 1. Vocabulary Overlay (Học thụ động)
-- Khung hiển thị nhỏ gọn ở góc trên bên phải (mặc định), luôn nổi trên cửa sổ thường (`WS_EX_TOPMOST`), **xuyên chuột (`WS_EX_TRANSPARENT`)** và **không bao giờ tự chiếm bàn phím (`WS_EX_NOACTIVATE`)**.
+### 1. Unified Top-Left Ambient Overlay (Học thụ động ⇄ Trắc nghiệm tại chỗ)
+- **1 khung duy nhất ở góc trên bên trái** (không tạo thêm cửa sổ thứ 2 góc dưới), luôn nổi trên cửa sổ thường (`WS_EX_TOPMOST`), **xuyên chuột (`WS_EX_TRANSPARENT`)** và **không bao giờ tự chiếm bàn phím (`WS_EX_NOACTIVATE`)**.
+- **Viền & nền ngoài trong suốt 100%** (`borderOpacity = 0%`), trong khi lòng thẻ dùng kính mờ mịn sắc nét (`93%` Dark / `96%` Light) giúp chữ luôn đọc rõ trong 1 giây ngay cả trên cửa sổ VS Code hay File Explorer dày đặc.
 - **8 phong cách khung độc đáo** (chọn ngay trong Overlay Studio hoặc System Tray):
-  - **Phi chữ nhật hiện đại:** *Chibi Fox Speech Bubble (mặc định)*, *Chamfered Sci-Fi HUD*, *Frosted Cloud & Moon*, *Swallowtail Ribbon Bookmark*
+  - **Phi chữ nhật hiện đại:** *Chibi Fox Speech Bubble (mặc định, cáo tuyết 3 đuôi nguyên vẹn)*, *Chamfered Sci-Fi HUD*, *Frosted Cloud & Moon*, *Swallowtail Ribbon Bookmark*
   - **Tối giản & Chibi cổ điển:** *Obsidian Glass*, *Chibi Owl Buddy*, *Dynamic Capsule*, *Cozy Chibi Cat*
 - **3 chế độ mật độ:** `Micro` (Từ + Nghĩa), `Compact` (Từ + IPA + Ví dụ), `Full` (Đầy đủ + Collocation + nút thao tác).
+- **`Alt+1` kéo thả & đổi kích thước mượt** (kéo di chuyển tự do, kéo góc dưới phải hoặc bấm `−`/`+`, bấm `⚡` mở nhanh bài kiểm tra); **`Alt+2` ẩn/hiện tức thì**.
 - Tự luân phiên thông minh theo tỉ lệ **45% từ đến hạn · 35% từ đang học · 20% từ mới** (chống bão hòa backlog, tôn trọng cooldown 15 phút, tự dừng khi máy idle hoặc Smart Hide).
 
-### 2. Review Overlay (Active Recall chủ động)
-- Xuất hiện nhẹ ở góc dưới bên trái sau mỗi **10–15 phút dùng máy tính thực tế** (đo bằng Win32 `GetLastInputInfo` và chờ nhịp nghỉ tay `>= 1.8s`).
-- **7 dạng câu hỏi tăng dần độ khó theo FSRS-6:**
-  1. Tiếng Anh → Nghĩa tiếng Việt
+### 2. Active Recall Quiz tại chỗ (Trắc nghiệm thông minh)
+- Sau mỗi **10–15 phút dùng máy tính thực tế** (đo bằng Win32 `GetLastInputInfo` và chờ nhịp nghỉ tay `>= 1.8s`), **chính khung góc trên bên trái** tự mở rộng nhẹ nhàng thành bài kiểm tra Active Recall rồi tự thu gọn lại sau khi trả lời.
+- **Ưu tiên Trắc nghiệm 3 đáp án A/B/C ngay từ đầu** (`Alt+A/B/C` hoặc bấm trực tiếp) và tăng dần độ khó theo FSRS-6 qua **7 dạng câu hỏi:**
+  1. Tiếng Anh → Nghĩa tiếng Việt (mặc định đầu tiên)
   2. Tiếng Việt → Từ tiếng Anh
   3. Điền từ vào câu (Sentence Cloze)
   4. Chọn Collocation IELTS phù hợp
   5. Nghe phát âm nhận diện từ (Audio Recognition)
   6. Gõ lại từ từ nghĩa (Typing Recall — **opt-in** bằng `Alt+T`, trả lại focus cửa sổ cũ ngay khi xong hoặc nhấn `Esc`)
   7. Tự nhớ & Lật đáp án (4 mức đánh giá FSRS)
-- Bỏ qua / Hoãn (`Alt+S`) không bị tính sai; tự ẩn sau 25 giây; tự giải phóng 100% RAM WebView2 khi đóng.
+- Bỏ qua / Hoãn (`Alt+S`) không bị tính sai; trả lời sai giữ phản hồi đáp án đúng `2.4 giây` để ghi nhớ ngay; tự ẩn sau 25 giây.
 
-### 3. Smart Learning Engine & Kho từ 3,849+ mục IELTS
+### 3. Smart Learning Engine & Kho từ 4,197 mục IELTS chuẩn Oxford
 - **FSRS-6 (Free Spaced Repetition Scheduler)** kết hợp kiểm tra phản xạ, bảo vệ backlog (tự giảm từ mới khi nợ ôn tăng) và phân tách điểm nhận diện (*recognition*) vs chủ động (*production*).
-- **3,849 mục học đã kiểm chuẩn** từ nguồn mở hợp pháp (NGSL, NAWL, CEFR-J, Octanove C1/C2, FVDP, `ipa-dict`):
-  - **2,380 từ đơn** + **920 collocations** + **340 phrasal verbs** + **209 academic chunks**
+- **4,197 mục học đã qua kiểm duyệt an toàn học thuật/công sở** từ nguồn mở hợp pháp (NGSL, NAWL, CEFR-J, Octanove C1/C2, FVDP, `ipa-dict`, **Tatoeba CC BY 2.0**):
+  - **2,728 từ đơn** + **920 collocations** + **340 phrasal verbs** + **209 academic chunks**
+  - **100% câu ví dụ tự nhiên từ người thật (0 câu mẫu rập khuôn)**, chuẩn IPA Oxford RP kèm weak forms cho cụm từ, lọc tuyệt đối nội dung nhạy cảm/NSFW.
   - Chia 4 giai đoạn (*Foundation, Intermediate, Academic, Advanced*) và 12 chủ đề IELTS.
 - **Phát âm Anh-Anh (UK) & Anh-Mỹ (US) 100% Offline:** Cache WAV cục bộ → **Piper Neural TTS** (tải 1 chạm ngay trong Settings) → Windows WinRT Speech.
 
@@ -45,7 +48,7 @@
 
 ### 5. Smart Features & Quyền riêng tư
 - **5-Layer Smart Hide:** Tự ẩn an toàn khi chơi game Direct3D/Borderless, xem video toàn màn hình, trình chiếu, bật DND, hoặc dùng ứng dụng trong danh sách loại trừ (`.exe`) — hỗ trợ **Per-Monitor** (chỉ ẩn màn hình đang fullscreen). **Tuyệt đối không inject DLL hay cài global keyboard/mouse hook.**
-- **Quick Dictionary Offline (`Alt+Shift+D`):** Tra nhanh cục bộ trong **45,000+ mục từ điển Anh-Việt** + 3,849 mục IELTS, hỗ trợ tự nhận diện dạng chia từ (*strategies → strategy*), phát âm UK/US và **1 chạm thêm vào lịch FSRS**.
+- **Quick Dictionary Offline (tùy chọn mở từ System Tray):** Tra nhanh cục bộ trong **45,000+ mục từ điển Anh-Việt** + 4,197 mục IELTS, hỗ trợ tự nhận diện dạng chia từ (*strategies → strategy*), phát âm UK/US và **1 chạm thêm vào lịch FSRS** (tắt phím tắt clipboard mặc định để không bao giờ ảnh hưởng thao tác bôi đen).
 - **Adaptive Placement Test:** 16 câu thích ứng (~2 phút, có thể bỏ qua) ước lượng mức khởi đầu — minh bạch không tự nhận là kỳ thi/band điểm IELTS chính thức.
 - **Optional OpenAI-Compatible AI API:** Tắt mặc định; chỉ gọi khi bạn chủ động bấm *"Giải thích AI"*; API Key lưu độc quyền trong **Windows Credential Manager** (`keyring`), không bao giờ lưu trong SQLite/JSON và tuyệt đối không tự gửi clipboard/màn hình.
 

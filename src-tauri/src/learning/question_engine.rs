@@ -512,7 +512,12 @@ pub fn choose_adaptive_question_type(
     }
 
     let ladder: &[QuestionType] = match memory_tier {
-        0 => &[QuestionType::EnToVi, QuestionType::SelfRecall],
+        0 => &[
+            QuestionType::EnToVi,
+            QuestionType::EnToVi,
+            QuestionType::ViToEn,
+            QuestionType::SelfRecall,
+        ],
         1 => &[
             QuestionType::ViToEn,
             QuestionType::AudioRecognition,

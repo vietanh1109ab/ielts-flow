@@ -37,7 +37,7 @@ impl OverlayRuntimeState {
             current_word_id: 1,
             daily_progress_count: 0,
             daily_progress_target: 12,
-            review_word_index: 1,
+            review_word_index: 0,
             ..Self::default()
         }
     }
