@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod audio;
 pub mod commands;
 pub mod db;
@@ -8,9 +9,10 @@ pub mod tray;
 pub mod windows_native;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use tauri::Manager;
+use tauri::{Manager, RunEvent};
 
 use crate::audio::AudioService;
 use crate::commands::control_center::{
@@ -21,6 +23,13 @@ use crate::commands::control_center::{
     restore_database_backup_cmd, search_vocabulary_library_cmd, set_autostart_enabled_cmd,
     set_vocabulary_ignored_cmd, submit_practice_answer_cmd, update_studio_settings_cmd,
     upsert_vocabulary_word_cmd,
+};
+use crate::commands::phase5::{
+    clear_ai_api_key_cmd, close_quick_dict_cmd, explain_word_with_ai_cmd, has_ai_api_key_cmd,
+    open_quick_dict_cmd, placement_evaluate_cmd, placement_finish_cmd,
+    placement_next_question_cmd, placement_skip_cmd, quick_dict_add_word_cmd,
+    quick_dict_lookup_cmd, save_ai_settings_cmd, set_dnd_minutes_cmd,
+    update_smart_hide_settings_cmd,
 };
 use crate::commands::{
     advance_ambient_word_scheduled, dismiss_review_preview, enter_review_typing_focus,
@@ -33,9 +42,10 @@ use crate::commands::{
     VOCAB_WINDOW_LABEL,
 };
 use crate::db::backup::{create_snapshot_backup, MAX_ROLLING_BACKUPS};
+use crate::db::dict_repo::seed_offline_dict_on_separate_connection;
 use crate::db::settings_repo::load_settings;
 use crate::db::Database;
-use crate::hotkeys::register_global_hotkeys;
+use crate::hotkeys::{register_global_hotkeys, unregister_all_hotkeys};
 use crate::learning::review_scheduler::{ReviewTickAction, ReviewTickInput, ReviewTriggerTracker};
 use crate::learning::scheduler::{
     add_daily_active_computer_secs, epoch_to_ymd, has_review_candidate, pick_next_ambient_word,
@@ -43,9 +53,11 @@ use crate::learning::scheduler::{
 use crate::overlay::state::OverlayRuntimeState;
 use crate::tray::setup_system_tray;
 use crate::windows_native::input_idle::get_system_idle_ms;
+use crate::windows_native::monitors::enumerate_monitors;
 use crate::windows_native::overlay_style::{
     apply_overlay_window_styles, register_display_change_app_handle,
 };
+use crate::windows_native::smart_hide::{evaluate_smart_hide, probe_foreground_context};
 
 fn resolve_data_dir() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -62,13 +74,17 @@ pub fn run() {
         );
     }
 
-    tauri::Builder::default()
+    let pending_active_secs = Arc::new(AtomicI64::new(0));
+    let pending_active_for_setup = Arc::clone(&pending_active_secs);
+    let pending_active_for_exit = Arc::clone(&pending_active_secs);
+
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .setup(|app| {
+        .setup(move |app| {
             let data_dir = resolve_data_dir();
             let db_path = data_dir.join("ieltsflow.db");
             let db = Database::open(&db_path)
@@ -90,6 +106,18 @@ pub fn run() {
                     MAX_ROLLING_BACKUPS,
                 );
             }
+
+            // Seed 45,000-entry offline Quick Dictionary once on a dedicated background WAL connection
+            // so cold start stays instant and never holds the UI database mutex!
+            let dict_db_path = db_path.clone();
+            std::thread::Builder::new()
+                .name("ieltsflow-dict-seed".to_string())
+                .spawn(move || {
+                    if let Err(err) = seed_offline_dict_on_separate_connection(&dict_db_path) {
+                        eprintln!("[IELTS Flow] Background offline dictionary seed warning: {err}");
+                    }
+                })
+                .ok();
 
             let audio = AudioService::new(&data_dir);
 
@@ -122,7 +150,39 @@ pub fn run() {
             setup_system_tray(app.handle(), &hotkey_report)?;
             let _ = sync_windows_and_broadcast(app.handle());
 
-            // 1. Background Rust Vocabulary Rotation loop (pauses when user is idle!)
+            // 1. Background 500ms Smart Hide Monitor (Fullscreen, Game, Presentation, Exclusion, DND)
+            let smart_hide_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    let managed = smart_hide_app.state::<ManagedAppState>();
+                    let settings = managed.settings.lock().expect("settings lock").clone();
+                    let now = now_epoch_secs();
+                    let probe = probe_foreground_context();
+                    let monitors = enumerate_monitors();
+                    let decision = evaluate_smart_hide(&settings, &probe, &monitors, now);
+
+                    let changed = {
+                        let mut rt = managed.runtime.lock().expect("runtime lock");
+                        if rt.smart_hide_vocab != decision.hide_vocab
+                            || rt.smart_hide_review != decision.hide_review
+                            || rt.smart_hide_reason != decision.reason
+                        {
+                            rt.smart_hide_vocab = decision.hide_vocab;
+                            rt.smart_hide_review = decision.hide_review;
+                            rt.smart_hide_reason = decision.reason;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        let _ = sync_windows_and_broadcast(&smart_hide_app);
+                    }
+                }
+            });
+
+            // 2. Background Rust Vocabulary Rotation loop (pauses when idle or Smart-Hidden!)
             let vocab_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -149,7 +209,10 @@ pub fn run() {
                             .vocab_overlay
                             .visible;
                         let rt = managed.runtime.lock().expect("runtime lock");
-                        vocab_visible && !rt.temporarily_hidden && !rt.interactive_mode
+                        vocab_visible
+                            && !rt.temporarily_hidden
+                            && !rt.smart_hide_vocab
+                            && !rt.interactive_mode
                     };
                     if should_advance {
                         let managed = vocab_app.state::<ManagedAppState>();
@@ -159,10 +222,10 @@ pub fn run() {
                 }
             });
 
-            // 2. Background 1-Second Active Computer Time & Micro-Pause Review Scheduler
+            // 3. Background 1-Second Active Computer Time & Micro-Pause Review Scheduler
             let review_app = app.handle().clone();
+            let active_secs_counter = pending_active_for_setup;
             tauri::async_runtime::spawn(async move {
-                let mut unpersisted_active_secs: i64 = 0;
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     let now = now_epoch_secs();
@@ -182,22 +245,24 @@ pub fn run() {
                         )
                     };
 
-                    // Check review candidate only when near/at interval to avoid redundant DB scans every second
-                    let (temporarily_hidden, review_visible, near_interval) = {
+                    // Treat Smart Hide (game/fullscreen/DND) just like temporarily hidden so review pauses cleanly
+                    let (effectively_hidden, review_visible, near_interval) = {
                         let rt = managed.runtime.lock().expect("runtime lock");
                         (
-                            rt.temporarily_hidden,
+                            rt.temporarily_hidden || rt.smart_hide_review,
                             rt.review_visible,
                             rt.review_tracker.active_computer_secs + 1 >= review_interval_sec,
                         )
                     };
 
-                    let candidate_ready = if near_interval && review_enabled && !temporarily_hidden && !review_visible {
-                        let db = managed.db.lock().expect("db lock");
-                        has_review_candidate(db.conn(), &mode, now).unwrap_or(false)
-                    } else {
-                        false
-                    };
+                    let candidate_ready =
+                        if near_interval && review_enabled && !effectively_hidden && !review_visible
+                        {
+                            let db = managed.db.lock().expect("db lock");
+                            has_review_candidate(db.conn(), &mode, now).unwrap_or(false)
+                        } else {
+                            false
+                        };
 
                     let action = {
                         let mut rt = managed.runtime.lock().expect("runtime lock");
@@ -207,7 +272,7 @@ pub fn run() {
                             idle_threshold_sec,
                             review_interval_sec,
                             review_enabled,
-                            temporarily_hidden,
+                            temporarily_hidden: effectively_hidden,
                             review_visible,
                             has_review_candidate: candidate_ready,
                         })
@@ -219,17 +284,14 @@ pub fn run() {
                             | ReviewTickAction::WaitingMicroPause { .. }
                             | ReviewTickAction::TriggerReview
                     ) {
-                        unpersisted_active_secs += 1;
-                        if unpersisted_active_secs >= 60 {
-                            let db = managed.db.lock().expect("db lock");
-                            if add_daily_active_computer_secs(
-                                db.conn(),
-                                unpersisted_active_secs,
-                                now,
-                            )
-                            .is_ok()
-                            {
-                                unpersisted_active_secs = 0;
+                        let count = active_secs_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                        if count >= 60 {
+                            let flushed = active_secs_counter.swap(0, Ordering::Relaxed);
+                            if flushed > 0 {
+                                let db = managed.db.lock().expect("db lock");
+                                if add_daily_active_computer_secs(db.conn(), flushed, now).is_err() {
+                                    active_secs_counter.fetch_add(flushed, Ordering::Relaxed);
+                                }
                             }
                         }
                     }
@@ -286,7 +348,36 @@ pub fn run() {
             set_autostart_enabled_cmd,
             install_piper_voice_cmd,
             get_data_licenses_cmd,
+            open_quick_dict_cmd,
+            close_quick_dict_cmd,
+            quick_dict_lookup_cmd,
+            quick_dict_add_word_cmd,
+            update_smart_hide_settings_cmd,
+            set_dnd_minutes_cmd,
+            placement_next_question_cmd,
+            placement_evaluate_cmd,
+            placement_finish_cmd,
+            placement_skip_cmd,
+            save_ai_settings_cmd,
+            clear_ai_api_key_cmd,
+            has_ai_api_key_cmd,
+            explain_word_with_ai_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running IELTS Flow desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building IELTS Flow desktop application");
+
+    app.run(move |app_handle, event| {
+        if let RunEvent::Exit = event {
+            // Flush any remaining active study seconds cleanly to SQLite & release all global shortcuts
+            let rem = pending_active_for_exit.swap(0, Ordering::Relaxed);
+            if rem > 0 {
+                if let Some(managed) = app_handle.try_state::<ManagedAppState>() {
+                    if let Ok(db) = managed.db.lock() {
+                        let _ = add_daily_active_computer_secs(db.conn(), rem, now_epoch_secs());
+                    }
+                }
+            }
+            unregister_all_hotkeys(app_handle);
+        }
+    });
 }

@@ -18,6 +18,8 @@ pub enum DbError {
 pub const MIGRATION_0001_SQL: &str = include_str!("../../migrations/0001_phase1_core.sql");
 pub const MIGRATION_0002_SQL: &str =
     include_str!("../../migrations/0002_phase2_learning_engine.sql");
+pub const MIGRATION_0003_SQL: &str =
+    include_str!("../../migrations/0003_phase5_smart_features.sql");
 
 struct Migration {
     version: i64,
@@ -35,6 +37,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 2,
         name: "0002_phase2_learning_engine",
         sql: MIGRATION_0002_SQL,
+    },
+    Migration {
+        version: 3,
+        name: "0003_phase5_smart_features",
+        sql: MIGRATION_0003_SQL,
     },
 ];
 
@@ -114,7 +121,7 @@ mod tests {
         let applied_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .expect("count migrations");
-        assert_eq!(applied_count, 2);
+        assert_eq!(applied_count, 3);
 
         let seed_words: i64 = conn
             .query_row("SELECT COUNT(*) FROM words", [], |r| r.get(0))

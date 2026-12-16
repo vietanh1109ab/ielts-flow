@@ -90,6 +90,39 @@ pub fn enumerate_monitors() -> Vec<MonitorWorkArea> {
     }]
 }
 
+/// Resolves the physical monitor device ID (`rcMonitor`) containing screen point `(x, y)`
+/// so dragging an overlay over a taskbar still attributes to the correct display!
+#[cfg(target_os = "windows")]
+pub fn monitor_id_for_point(x: i32, y: i32) -> Option<String> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    };
+
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        if hmon.0.is_null() {
+            return None;
+        }
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmon, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
+            let end = info
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(info.szDevice.len());
+            return Some(String::from_utf16_lossy(&info.szDevice[..end]));
+        }
+        None
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn monitor_id_for_point(_x: i32, _y: i32) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

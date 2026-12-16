@@ -27,6 +27,7 @@ import type { ControlCenterTab } from './ControlCenterApp';
 interface OverviewPageProps {
   syncState: UiSyncPayload;
   onNavigate: (tab: ControlCenterTab) => void;
+  onOpenPlacement?: () => void;
 }
 
 const INTENSITY_OPTIONS: Array<{ id: StudyIntensity; title: string; desc: string }> = [
@@ -51,7 +52,11 @@ function formatDuration(secs: number): string {
   return `${h}g ${rem}p`;
 }
 
-export const OverviewPage: React.FC<OverviewPageProps> = ({ syncState, onNavigate }) => {
+export const OverviewPage: React.FC<OverviewPageProps> = ({
+  syncState,
+  onNavigate,
+  onOpenPlacement,
+}) => {
   const [dash, setDash] = useState<OverviewDashboardDto | null>(null);
   const [packs, setPacks] = useState<VocabPackDto[]>([]);
   const [busyMode, setBusyMode] = useState(false);
@@ -102,6 +107,27 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ syncState, onNavigat
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Smart Hide / Placement Banner */}
+      {!syncState.settings.placementCompleted && onOpenPlacement && (
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-indigo-500/18 via-sky-500/12 to-emerald-500/12 border border-indigo-400/35 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[13.5px] font-semibold text-white">
+              Cá nhân hóa lộ trình từ vựng với Placement Test (~2 phút)
+            </div>
+            <div className="text-[12px] text-slate-300 mt-0.5">
+              16 câu hỏi thích ứng giúp lọc từ quá dễ hoặc quá khó cho bạn (có thể bỏ qua bất cứ lúc nào).
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenPlacement}
+            className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-[12px] font-medium cursor-pointer shrink-0"
+          >
+            Làm Placement Test
+          </button>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex items-end justify-between gap-4">
         <div>

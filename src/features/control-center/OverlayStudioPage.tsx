@@ -58,6 +58,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
   // Local draft fields for text inputs & sliders that commit cleanly
   const [hkInteractive, setHkInteractive] = useState(settings.hotkeyInteractive);
   const [hkQuickHide, setHkQuickHide] = useState(settings.hotkeyQuickHide);
+  const [hkQuickDict, setHkQuickDict] = useState(settings.hotkeyQuickDict);
   const [rotSec, setRotSec] = useState(settings.rotationIntervalSec);
   const [revMin, setRevMin] = useState(settings.reviewIntervalMin ?? 12);
   const [autoHideSec, setAutoHideSec] = useState(settings.reviewAutoHideSec);
@@ -68,6 +69,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
   useEffect(() => {
     setHkInteractive(settings.hotkeyInteractive);
     setHkQuickHide(settings.hotkeyQuickHide);
+    setHkQuickDict(settings.hotkeyQuickDict);
     setRotSec(settings.rotationIntervalSec);
     setRevMin(settings.reviewIntervalMin ?? 12);
     setAutoHideSec(settings.reviewAutoHideSec);
@@ -502,23 +504,32 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
               <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
               <span>Phím tắt toàn cục</span>
             </div>
-            <div className="grid grid-cols-2 gap-3 text-[12px]">
+            <div className="grid grid-cols-3 gap-2.5 text-[12px]">
               <label className="flex flex-col gap-1">
-                <span className="text-slate-400">Bật/tắt Interactive Mode</span>
+                <span className="text-slate-400">Interactive Mode</span>
                 <input
                   type="text"
                   value={hkInteractive}
                   onChange={(e) => setHkInteractive(e.target.value)}
-                  className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-slate-400">Ẩn/hiện nhanh Overlay</span>
+                <span className="text-slate-400">Ẩn/hiện Overlay</span>
                 <input
                   type="text"
                   value={hkQuickHide}
                   onChange={(e) => setHkQuickHide(e.target.value)}
-                  className="px-3 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-slate-400">Tra từ nhanh</span>
+                <input
+                  type="text"
+                  value={hkQuickDict}
+                  onChange={(e) => setHkQuickDict(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
                 />
               </label>
             </div>
@@ -544,6 +555,7 @@ export const OverlayStudioPage: React.FC<OverlayStudioPageProps> = ({ syncState 
                     snoozeMinutes: snoozeMin,
                     hotkeyInteractive: hkInteractive,
                     hotkeyQuickHide: hkQuickHide,
+                    hotkeyQuickDict: hkQuickDict,
                   },
                   'Đã lưu cấu hình tần suất & phím tắt',
                 )

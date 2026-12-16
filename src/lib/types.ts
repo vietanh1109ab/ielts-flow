@@ -72,6 +72,12 @@ export interface OverlayPlacement {
   positionLocked: boolean;
 }
 
+export interface AiConfig {
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+}
+
 export interface AppSettings {
   theme: FrameTheme;
   colorScheme: ColorScheme;
@@ -81,10 +87,17 @@ export interface AppSettings {
   interactiveTimeoutSec: number;
   hotkeyInteractive: string;
   hotkeyQuickHide: string;
+  hotkeyQuickDict: string;
   reviewIntervalMin: number | null;
   reviewAutoHideSec: number;
   idleThresholdSec: number;
   snoozeMinutes: number;
+  smartHideEnabled: boolean;
+  smartHideAllMonitors: boolean;
+  dndUntilEpoch: number | null;
+  excludedProcesses: string[];
+  aiConfig: AiConfig;
+  placementCompleted: boolean;
   learningMode: LearningModeConfig;
   vocabOverlay: OverlayPlacement;
   reviewOverlay: OverlayPlacement;
@@ -174,6 +187,9 @@ export interface UiSyncPayload {
   settings: AppSettings;
   interactiveMode: boolean;
   temporarilyHidden: boolean;
+  smartHideActive: boolean;
+  smartHideReason: string | null;
+  aiKeyConfigured: boolean;
   typingFocusActive: boolean;
   currentWord: WordCardDto;
   dailyProgressCount: number;
@@ -288,6 +304,7 @@ export interface StudioSettingsPatch {
   snoozeMinutes?: number;
   hotkeyInteractive?: string;
   hotkeyQuickHide?: string;
+  hotkeyQuickDict?: string;
   vocabVisible?: boolean;
   vocabLocked?: boolean;
   vocabAnchor?: AnchorCorner;
@@ -307,4 +324,75 @@ export interface PiperInstallProgress {
   stage: string;
   percent: number;
   message: string;
+}
+
+// --- Phase 5 Smart Features DTOs ---
+
+export interface QuickDictEntryDto {
+  source: string;
+  wordId: number | null;
+  headword: string;
+  pos: string;
+  ipaUk: string;
+  ipaUs: string;
+  meaningVi: string;
+  meaningDetail: string;
+  exampleEn: string;
+  collocation: string;
+  stage: string | null;
+  cefrRef: string | null;
+  topic: string | null;
+  inLearningDeck: boolean;
+}
+
+export interface QuickDictLookupResponse {
+  query: string;
+  exact: QuickDictEntryDto | null;
+  suggestions: QuickDictEntryDto[];
+  dictTotalEntries: number;
+}
+
+export interface SmartHideSettingsPatch {
+  smartHideEnabled?: boolean;
+  smartHideAllMonitors?: boolean;
+  excludedProcesses?: string[];
+}
+
+export interface PlacementAnswerRecord {
+  wordId: number;
+  stageIdx: number;
+  isCorrect: boolean;
+}
+
+export interface PlacementQuestionDto {
+  stepIndex: number;
+  totalQuestions: number;
+  stageIdx: number;
+  stageLabel: string;
+  question: ReviewQuestionDto;
+}
+
+export interface StagePlacementStat {
+  stage: string;
+  asked: number;
+  correct: number;
+}
+
+export interface PlacementSummaryDto {
+  totalQuestions: number;
+  correctAnswers: number;
+  estimatedStage: string;
+  estimatedStageLabel: string;
+  recommendedStages: string[];
+  recommendedDailyCap: number;
+  skipFoundationWords: boolean;
+  disclaimer: string;
+  stageAccuracy: StagePlacementStat[];
+}
+
+export interface AiExplanationResponse {
+  word: string;
+  explanationMd: string;
+  modelUsed: string;
+  verificationStatus: string;
 }

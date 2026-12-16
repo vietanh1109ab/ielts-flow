@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ai::AiConfig;
 use crate::audio::AudioCapabilityStatus;
 use crate::learning::modes::LearningModeConfig;
 use crate::learning::question_engine::ReviewQuestionDto;
@@ -93,6 +94,21 @@ impl Default for OverlayPlacement {
     }
 }
 
+pub fn default_excluded_processes() -> Vec<String> {
+    vec![
+        "obs64.exe".to_string(),
+        "powerpnt.exe".to_string(),
+        "valorant-win64-shipping.exe".to_string(),
+        "cs2.exe".to_string(),
+        "league of legends.exe".to_string(),
+        "dota2.exe".to_string(),
+        "eldenring.exe".to_string(),
+        "genshinimpact.exe".to_string(),
+        "cyberpunk2077.exe".to_string(),
+        "fortniteclient-win64-shipping.exe".to_string(),
+    ]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -104,10 +120,17 @@ pub struct AppSettings {
     pub interactive_timeout_sec: u32,
     pub hotkey_interactive: String,
     pub hotkey_quick_hide: String,
+    pub hotkey_quick_dict: String,
     pub review_interval_min: Option<u32>,
     pub review_auto_hide_sec: u32,
     pub idle_threshold_sec: u32,
     pub snooze_minutes: u32,
+    pub smart_hide_enabled: bool,
+    pub smart_hide_all_monitors: bool,
+    pub dnd_until_epoch: Option<i64>,
+    pub excluded_processes: Vec<String>,
+    pub ai_config: AiConfig,
+    pub placement_completed: bool,
     pub learning_mode: LearningModeConfig,
     pub vocab_overlay: OverlayPlacement,
     pub review_overlay: OverlayPlacement,
@@ -124,10 +147,17 @@ impl Default for AppSettings {
             interactive_timeout_sec: 12,
             hotkey_interactive: "Alt+Shift+I".to_string(),
             hotkey_quick_hide: "Alt+Shift+H".to_string(),
+            hotkey_quick_dict: "Alt+Shift+D".to_string(),
             review_interval_min: None,
             review_auto_hide_sec: 25,
             idle_threshold_sec: 90,
             snooze_minutes: 15,
+            smart_hide_enabled: true,
+            smart_hide_all_monitors: false,
+            dnd_until_epoch: None,
+            excluded_processes: default_excluded_processes(),
+            ai_config: AiConfig::default(),
+            placement_completed: false,
             learning_mode: LearningModeConfig::default(),
             vocab_overlay: OverlayPlacement {
                 monitor_id: None,
@@ -198,6 +228,9 @@ pub struct UiSyncPayload {
     pub settings: AppSettings,
     pub interactive_mode: bool,
     pub temporarily_hidden: bool,
+    pub smart_hide_active: bool,
+    pub smart_hide_reason: Option<String>,
+    pub ai_key_configured: bool,
     pub typing_focus_active: bool,
     pub current_word: WordCardDto,
     pub daily_progress_count: usize,

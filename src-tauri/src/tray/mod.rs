@@ -4,6 +4,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::commands::control_center::open_control_center_window;
+use crate::commands::phase5::open_quick_dict_window;
 use crate::commands::{
     now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
     sync_windows_and_broadcast, trigger_open_review, trigger_snooze_review, trigger_temporary_hide,
@@ -37,6 +38,25 @@ pub fn setup_system_tray(
         true,
         None::<&str>,
     )?;
+    let quick_dict_label = if hotkey_report.quick_dict_ok {
+        "Tra từ nhanh Offline (Alt+Shift+D)"
+    } else {
+        "Tra từ nhanh Offline (Quick Dictionary)"
+    };
+    let open_quick_dict = MenuItem::with_id(
+        app,
+        "open_quick_dict",
+        quick_dict_label,
+        true,
+        None::<&str>,
+    )?;
+    let open_placement = MenuItem::with_id(
+        app,
+        "open_placement",
+        "Kiểm tra trình độ từ vựng (Placement Test)",
+        true,
+        None::<&str>,
+    )?;
     let cc_sep = PredefinedMenuItem::separator(app)?;
     let toggle_vocab =
         MenuItem::with_id(app, "toggle_vocab", "Bật/Tắt Vocabulary Overlay", true, None::<&str>)?;
@@ -67,11 +87,26 @@ pub fn setup_system_tray(
     let hide_15m = MenuItem::with_id(app, "hide_15m", "Tạm ẩn 15 phút", true, None::<&str>)?;
     let hide_30m = MenuItem::with_id(app, "hide_30m", "Tạm ẩn 30 phút", true, None::<&str>)?;
     let hide_60m = MenuItem::with_id(app, "hide_60m", "Tạm ẩn 1 giờ", true, None::<&str>)?;
+    let hide_sep = PredefinedMenuItem::separator(app)?;
+    let dnd_30m = MenuItem::with_id(app, "dnd_30m", "Không làm phiền (DND) 30 phút", true, None::<&str>)?;
+    let dnd_60m = MenuItem::with_id(app, "dnd_60m", "Không làm phiền (DND) 1 giờ", true, None::<&str>)?;
+    let dnd_day = MenuItem::with_id(app, "dnd_480m", "Không làm phiền (DND) 8 giờ", true, None::<&str>)?;
+    let dnd_off = MenuItem::with_id(app, "dnd_off", "Tắt Không làm phiền (DND)", true, None::<&str>)?;
     let hide_submenu = Submenu::with_items(
         app,
-        "Tạm ẩn nhanh",
+        "Tạm ẩn & Không làm phiền (DND)",
         true,
-        &[&hide_toggle, &hide_15m, &hide_30m, &hide_60m],
+        &[
+            &hide_toggle,
+            &hide_15m,
+            &hide_30m,
+            &hide_60m,
+            &hide_sep,
+            &dnd_30m,
+            &dnd_60m,
+            &dnd_day,
+            &dnd_off,
+        ],
     )?;
 
     let theme_e = MenuItem::with_id(
@@ -295,6 +330,8 @@ pub fn setup_system_tray(
         app,
         &[
             &open_cc,
+            &open_quick_dict,
+            &open_placement,
             &cc_sep,
             &toggle_vocab,
             &preview_review,
@@ -340,6 +377,12 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
     match id {
         "open_control_center" => {
             open_control_center_window(app, None);
+        }
+        "open_quick_dict" => {
+            open_quick_dict_window(app, None);
+        }
+        "open_placement" => {
+            open_control_center_window(app, Some("overview&placement=1".to_string()));
         }
         "toggle_vocab" => {
             // Strict lock order: settings -> runtime
@@ -400,6 +443,32 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
         }
         "hide_60m" => {
             let _ = trigger_temporary_hide(app, Some(60));
+        }
+        "dnd_30m" | "dnd_60m" | "dnd_480m" | "dnd_off" => {
+            let mins: Option<i64> = match id {
+                "dnd_30m" => Some(30),
+                "dnd_60m" => Some(60),
+                "dnd_480m" => Some(480),
+                _ => None,
+            };
+            let now = now_epoch_secs();
+            {
+                let mut s = managed.settings.lock().expect("settings lock");
+                s.dnd_until_epoch = mins.map(|m| now + m * 60);
+            }
+            {
+                let mut rt = managed.runtime.lock().expect("runtime lock");
+                let active = mins.is_some();
+                rt.smart_hide_vocab = active;
+                rt.smart_hide_review = active;
+                rt.smart_hide_reason = if active {
+                    Some("Đang bật Không làm phiền (DND)".to_string())
+                } else {
+                    None
+                };
+            }
+            let _ = persist_current_settings(&managed);
+            let _ = sync_windows_and_broadcast(app);
         }
         "theme_obsidian"
         | "theme_chibi_owl"

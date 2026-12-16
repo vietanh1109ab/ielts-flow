@@ -1,4 +1,5 @@
 pub mod control_center;
+pub mod phase5;
 
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -7,6 +8,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+use crate::ai::has_api_key_secure;
 use crate::audio::{Accent, AudioPlayResponse, AudioService};
 use crate::db::pack_repo::{
     import_custom_pack, list_packs, set_pack_enabled, sync_builtin_stage_packs,
@@ -35,7 +37,7 @@ use crate::overlay::geometry::{
     PhysicalRect,
 };
 use crate::overlay::state::OverlayRuntimeState;
-use crate::windows_native::monitors::enumerate_monitors;
+use crate::windows_native::monitors::{enumerate_monitors, monitor_id_for_point};
 use crate::windows_native::overlay_style::{
     apply_overlay_window_styles, apply_physical_rect, clear_typing_focus_flag,
     enter_opt_in_typing_focus, exit_opt_in_typing_focus, hide_overlay, set_click_through,
@@ -169,6 +171,8 @@ struct SyncSnapshot {
     review_visible: bool,
     review_feedback_pending: bool,
     active_review_type: Option<QuestionType>,
+    smart_hide_vocab: bool,
+    smart_hide_review: bool,
 }
 
 pub fn build_sync_payload(managed: &ManagedAppState) -> UiSyncPayload {
@@ -252,6 +256,9 @@ fn build_sync_snapshot(managed: &ManagedAppState) -> SyncSnapshot {
             settings,
             interactive_mode: runtime.interactive_mode,
             temporarily_hidden: runtime.temporarily_hidden,
+            smart_hide_active: runtime.smart_hide_vocab || runtime.smart_hide_review,
+            smart_hide_reason: runtime.smart_hide_reason.clone(),
+            ai_key_configured: has_api_key_secure(),
             typing_focus_active: runtime.typing_focus_active,
             current_word,
             daily_progress_count,
@@ -263,6 +270,8 @@ fn build_sync_snapshot(managed: &ManagedAppState) -> SyncSnapshot {
         review_visible: runtime.review_visible,
         review_feedback_pending: runtime.review_feedback_pending,
         active_review_type,
+        smart_hide_vocab: runtime.smart_hide_vocab,
+        smart_hide_review: runtime.smart_hide_review,
     }
 }
 
@@ -366,8 +375,10 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
 
     let vocab_rect = compute_clamped_rect(&payload.settings.vocab_overlay, &monitors);
     let review_rect = compute_clamped_rect(&payload.settings.review_overlay, &monitors);
-    let vocab_visible = payload.settings.vocab_overlay.visible && !payload.temporarily_hidden;
-    let review_visible = snap.review_visible && !payload.temporarily_hidden;
+    let vocab_visible =
+        payload.settings.vocab_overlay.visible && !payload.temporarily_hidden && !snap.smart_hide_vocab;
+    let review_visible =
+        snap.review_visible && !payload.temporarily_hidden && !snap.smart_hide_review;
     let interactive_mode = payload.interactive_mode;
     let typing_focus_active = payload.typing_focus_active;
     let ephemeral_type = if review_visible && !typing_focus_active && !snap.review_feedback_pending
@@ -509,7 +520,8 @@ pub fn trigger_open_review(
     };
     let (review_step, already_blocked) = {
         let rt = managed.runtime.lock().expect("runtime lock");
-        let blocked = !manual_trigger && (rt.temporarily_hidden || rt.review_visible);
+        let blocked =
+            !manual_trigger && (rt.temporarily_hidden || rt.smart_hide_review || rt.review_visible);
         (rt.review_word_index, blocked)
     };
     if already_blocked {
@@ -1050,9 +1062,15 @@ pub fn save_overlay_rect(
     let monitors = enumerate_monitors();
     let cx = x + (width as i32) / 2;
     let cy = y + (height as i32) / 2;
-    let mon = monitors
-        .iter()
-        .find(|m| cx >= m.left && cx <= m.right && cy >= m.top && cy <= m.bottom)
+    let pt_mon_id = monitor_id_for_point(cx, cy);
+    let mon = pt_mon_id
+        .as_deref()
+        .and_then(|id| monitors.iter().find(|m| m.id == id))
+        .or_else(|| {
+            monitors
+                .iter()
+                .find(|m| cx >= m.left && cx <= m.right && cy >= m.top && cy <= m.bottom)
+        })
         .or_else(|| monitors.iter().find(|m| m.is_primary))
         .unwrap_or(&monitors[0]);
 

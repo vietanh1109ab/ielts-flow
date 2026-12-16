@@ -4,6 +4,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
+use crate::commands::phase5::open_quick_dict_window;
 use crate::commands::{
     trigger_enter_review_typing_focus, trigger_replay_review_audio, trigger_snooze_review,
     trigger_toggle_interactive, trigger_toggle_quick_hide,
@@ -24,6 +25,7 @@ pub struct ReviewHotkeyActionPayload {
 pub struct HotkeyRegistrationReport {
     pub interactive_ok: bool,
     pub quick_hide_ok: bool,
+    pub quick_dict_ok: bool,
     pub warnings: Vec<String>,
 }
 
@@ -119,7 +121,54 @@ pub fn register_global_hotkeys(
         }
     }
 
+    let dict_str = settings.hotkey_quick_dict.clone();
+    match parse_shortcut_label(&dict_str) {
+        Ok(shortcut) => {
+            let res = gs.on_shortcut(shortcut, |app, _s, event| {
+                if event.state() == ShortcutState::Pressed {
+                    open_quick_dict_window(app, None);
+                }
+            });
+            match res {
+                Ok(()) => {
+                    report.quick_dict_ok = true;
+                    store.push(shortcut);
+                }
+                Err(e) => {
+                    let msg = format!(
+                        "Không đăng ký được phím tắt Tra từ nhanh ({dict_str}): {e}. Dùng System Tray thay thế."
+                    );
+                    eprintln!("[IELTS Flow] Warning: {msg}");
+                    report.warnings.push(msg);
+                }
+            }
+        }
+        Err(e) => {
+            let msg = format!("Phím tắt Tra từ nhanh không hợp lệ ({dict_str}): {e}");
+            eprintln!("[IELTS Flow] Warning: {msg}");
+            report.warnings.push(msg);
+        }
+    }
+
     report
+}
+
+/// Cleanly releases all registered primary + ephemeral global shortcuts on application exit.
+pub fn unregister_all_hotkeys(app: &AppHandle) {
+    let gs = app.global_shortcut();
+    {
+        let mut store = primary_store().lock().expect("primary hotkey lock");
+        for sc in store.drain(..) {
+            let _ = gs.unregister(sc);
+        }
+    }
+    {
+        let mut eph = ephemeral_store().lock().expect("ephemeral hotkey lock");
+        eph.active_type = None;
+        for sc in eph.shortcuts.drain(..) {
+            let _ = gs.unregister(sc);
+        }
+    }
 }
 
 /// Returns ONLY the exact ephemeral shortcut combos needed for a given `QuestionType`

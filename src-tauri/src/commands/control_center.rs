@@ -378,6 +378,7 @@ pub struct StudioSettingsPatch {
     pub snooze_minutes: Option<u32>,
     pub hotkey_interactive: Option<String>,
     pub hotkey_quick_hide: Option<String>,
+    pub hotkey_quick_dict: Option<String>,
     pub vocab_visible: Option<bool>,
     pub vocab_locked: Option<bool>,
     pub vocab_anchor: Option<AnchorCorner>,
@@ -448,6 +449,13 @@ pub fn update_studio_settings_cmd(
             let trimmed = hh.trim().to_string();
             if !trimmed.is_empty() && trimmed != s.hotkey_quick_hide {
                 s.hotkey_quick_hide = trimmed;
+                hotkeys_changed = true;
+            }
+        }
+        if let Some(hd) = patch.hotkey_quick_dict {
+            let trimmed = hd.trim().to_string();
+            if !trimmed.is_empty() && trimmed != s.hotkey_quick_dict {
+                s.hotkey_quick_dict = trimmed;
                 hotkeys_changed = true;
             }
         }

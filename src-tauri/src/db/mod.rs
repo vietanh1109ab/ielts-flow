@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod dict_repo;
 pub mod library_repo;
 pub mod migrations;
 pub mod pack_repo;

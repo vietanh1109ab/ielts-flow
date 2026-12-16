@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   Accent,
+  AiConfig,
+  AiExplanationResponse,
   AudioPlayResponse,
   BackupFileDto,
   FrameTheme,
@@ -11,10 +13,16 @@ import type {
   LibrarySearchResponse,
   OverviewDashboardDto,
   PiperInstallProgress,
+  PlacementAnswerRecord,
+  PlacementQuestionDto,
+  PlacementSummaryDto,
   QuestionType,
+  QuickDictEntryDto,
+  QuickDictLookupResponse,
   ReviewHotkeyActionPayload,
   ReviewQuestionDto,
   ReviewSubmissionResult,
+  SmartHideSettingsPatch,
   StudioSettingsPatch,
   UiSyncPayload,
   UpsertWordInput,
@@ -26,6 +34,7 @@ export const STATE_SYNC_EVENT = 'ieltsflow://state-sync';
 export const REVIEW_HOTKEY_ACTION_EVENT = 'ieltsflow://review-hotkey-action';
 export const CONTROL_CENTER_NAV_EVENT = 'ieltsflow://cc-navigate';
 export const PIPER_PROGRESS_EVENT = 'ieltsflow://piper-progress';
+export const QUICK_DICT_QUERY_EVENT = 'ieltsflow://quick-dict-query';
 
 export async function getBootstrapState(): Promise<UiSyncPayload> {
   return invoke<UiSyncPayload>('get_bootstrap_state');
@@ -325,5 +334,104 @@ export async function getDataLicenses(): Promise<string> {
 export async function triggerReviewNow(forcedType?: string): Promise<UiSyncPayload> {
   return invoke<UiSyncPayload>('trigger_review_now', {
     forcedType: forcedType ?? null,
+  });
+}
+
+// --- Phase 5 Smart Features IPC ---
+
+export async function openQuickDict(query?: string): Promise<void> {
+  return invoke<void>('open_quick_dict_cmd', { query: query ?? null });
+}
+
+export async function closeQuickDict(): Promise<void> {
+  return invoke<void>('close_quick_dict_cmd');
+}
+
+export async function subscribeQuickDictQuery(
+  handler: (q: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>(QUICK_DICT_QUERY_EVENT, (ev) => handler(ev.payload));
+}
+
+export async function quickDictLookup(query: string): Promise<QuickDictLookupResponse> {
+  return invoke<QuickDictLookupResponse>('quick_dict_lookup_cmd', { query });
+}
+
+export async function quickDictAddWord(entry: QuickDictEntryDto): Promise<number> {
+  return invoke<number>('quick_dict_add_word_cmd', {
+    input: {
+      headword: entry.headword,
+      pos: entry.pos,
+      ipaUk: entry.ipaUk,
+      ipaUs: entry.ipaUs,
+      meaningVi: entry.meaningVi,
+      meaningDetail: entry.meaningDetail,
+      exampleEn: entry.exampleEn,
+      collocation: entry.collocation,
+    },
+  });
+}
+
+export async function updateSmartHideSettings(
+  patch: SmartHideSettingsPatch,
+): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('update_smart_hide_settings_cmd', { patch });
+}
+
+export async function setDndMinutes(minutes: number | null): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('set_dnd_minutes_cmd', { minutes });
+}
+
+export async function placementNextQuestion(
+  history: PlacementAnswerRecord[],
+): Promise<PlacementQuestionDto | null> {
+  return invoke<PlacementQuestionDto | null>('placement_next_question_cmd', { history });
+}
+
+export async function placementEvaluate(
+  history: PlacementAnswerRecord[],
+): Promise<PlacementSummaryDto> {
+  return invoke<PlacementSummaryDto>('placement_evaluate_cmd', { history });
+}
+
+export async function placementFinish(
+  summary: PlacementSummaryDto,
+  applyRecommendation: boolean,
+): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('placement_finish_cmd', {
+    summary,
+    applyRecommendation,
+  });
+}
+
+export async function placementSkip(): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('placement_skip_cmd');
+}
+
+export async function saveAiSettings(
+  config: AiConfig,
+  apiKey?: string,
+): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('save_ai_settings_cmd', {
+    config,
+    apiKey: apiKey ?? null,
+  });
+}
+
+export async function clearAiApiKey(): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('clear_ai_api_key_cmd');
+}
+
+export async function hasAiApiKey(): Promise<boolean> {
+  return invoke<boolean>('has_ai_api_key_cmd');
+}
+
+export async function explainWordWithAi(
+  word: string,
+  offlineMeaning?: string,
+): Promise<AiExplanationResponse> {
+  return invoke<AiExplanationResponse>('explain_word_with_ai_cmd', {
+    word,
+    offlineMeaning: offlineMeaning ?? null,
   });
 }

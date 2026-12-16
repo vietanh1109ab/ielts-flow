@@ -32,6 +32,7 @@ export default defineConfig({
         vocabOverlay: resolve(__dirname, 'vocab-overlay.html'),
         reviewOverlay: resolve(__dirname, 'review-overlay.html'),
         controlCenter: resolve(__dirname, 'control-center.html'),
+        quickDict: resolve(__dirname, 'quick-dict.html'),
       },
     },
   },

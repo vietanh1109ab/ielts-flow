@@ -1,13 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BellOff,
   CheckCircle2,
   Database,
   Download,
   FileText,
   HardDrive,
+  KeyRound,
+  Plus,
   Power,
   RotateCcw,
   Settings,
+  Shield,
+  Sparkles,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
@@ -18,6 +24,7 @@ import type {
   UiSyncPayload,
 } from '../../lib/types';
 import {
+  clearAiApiKey,
   createManualBackup,
   getAutostartStatus,
   getDataLicenses,
@@ -25,8 +32,11 @@ import {
   listDatabaseBackups,
   playWordAudio,
   restoreDatabaseBackup,
+  saveAiSettings,
   setAutostartEnabled,
+  setDndMinutes,
   subscribePiperProgress,
+  updateSmartHideSettings,
 } from '../../lib/ipc';
 
 interface SettingsPageProps {
@@ -51,6 +61,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
   const [piperProgress, setPiperProgress] = useState<PiperInstallProgress | null>(null);
 
   const [licensesText, setLicensesText] = useState<string | null>(null);
+
+  // Phase 5: Smart Hide & App Exclusion & Optional AI
+  const [newExeInput, setNewExeInput] = useState<string>('');
+  const [aiEnabled, setAiEnabled] = useState<boolean>(syncState.settings.aiConfig.enabled);
+  const [aiBaseUrl, setAiBaseUrl] = useState<string>(syncState.settings.aiConfig.baseUrl);
+  const [aiModel, setAiModel] = useState<string>(syncState.settings.aiConfig.model);
+  const [aiKeyDraft, setAiKeyDraft] = useState<string>('');
+
+  useEffect(() => {
+    setAiEnabled(syncState.settings.aiConfig.enabled);
+    setAiBaseUrl(syncState.settings.aiConfig.baseUrl);
+    setAiModel(syncState.settings.aiConfig.model);
+  }, [syncState.settings.aiConfig]);
 
   const refreshBackups = useCallback(async () => {
     try {
@@ -138,6 +161,52 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
       setLicensesText(md);
     } catch (err) {
       setStatusMessage(`Không đọc được giấy phép dữ liệu: ${String(err)}`);
+    }
+  };
+
+  const handleAddExcludedProcess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newExeInput.trim().toLowerCase();
+    if (!cleaned) return;
+    const next = Array.from(new Set([...syncState.settings.excludedProcesses, cleaned]));
+    try {
+      await updateSmartHideSettings({ excludedProcesses: next });
+      setNewExeInput('');
+      setStatusMessage(`Đã thêm ${cleaned} vào danh sách loại trừ.`);
+    } catch (err) {
+      setStatusMessage(`Lỗi cập nhật App Exclusion: ${String(err)}`);
+    }
+  };
+
+  const handleRemoveExcludedProcess = async (exe: string) => {
+    const next = syncState.settings.excludedProcesses.filter((p) => p !== exe);
+    try {
+      await updateSmartHideSettings({ excludedProcesses: next });
+    } catch (err) {
+      setStatusMessage(`Lỗi cập nhật App Exclusion: ${String(err)}`);
+    }
+  };
+
+  const handleSaveAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await saveAiSettings(
+        { enabled: aiEnabled, baseUrl: aiBaseUrl, model: aiModel },
+        aiKeyDraft.trim() ? aiKeyDraft.trim() : undefined,
+      );
+      setAiKeyDraft('');
+      setStatusMessage('Đã lưu cấu hình AI (API key lưu an toàn trong Windows Credential Manager).');
+    } catch (err) {
+      setStatusMessage(`Lỗi lưu AI API: ${String(err)}`);
+    }
+  };
+
+  const handleClearAiKey = async () => {
+    try {
+      await clearAiApiKey();
+      setStatusMessage('Đã xóa API key khỏi Windows Credential Manager.');
+    } catch (err) {
+      setStatusMessage(`Lỗi xóa API key: ${String(err)}`);
     }
   };
 
@@ -292,6 +361,243 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ syncState }) => {
         <div className="text-[11px] text-slate-500 font-mono truncate">
           Cache thư mục: {audioStatus.cacheDir}
         </div>
+      </section>
+
+      {/* Phase 5: Smart Hide, App Exclusion & Do Not Disturb */}
+      <section className="rounded-2xl bg-[#121624] border border-white/[0.07] p-5 flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[14px] font-semibold text-white flex items-center gap-2">
+              <Shield className="w-4 h-4 text-emerald-400" />
+              <span>Smart Hide, Chống làm phiền (DND) & Loại trừ ứng dụng</span>
+            </h2>
+            <p className="text-[11.5px] text-slate-400 mt-0.5">
+              Tự động ẩn an toàn khi chơi game, xem video toàn màn hình hoặc trình chiếu — tuyệt đối không inject DLL hay hook vào tiến trình game.
+            </p>
+          </div>
+          {syncState.smartHideActive && syncState.smartHideReason && (
+            <span className="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/35 text-amber-200 text-[11px] shrink-0">
+              {syncState.smartHideReason}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[12.5px] font-medium text-white">Tự ẩn khi toàn màn hình / Game</div>
+              <div className="text-[11px] text-slate-400">Phát hiện Direct3D, Borderless & Presentation</div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void updateSmartHideSettings({
+                  smartHideEnabled: !syncState.settings.smartHideEnabled,
+                })
+              }
+              className={`px-3 py-1.5 rounded-lg text-[11.5px] font-medium border cursor-pointer ${
+                syncState.settings.smartHideEnabled
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-white/[0.05] border-white/10 text-slate-400'
+              }`}
+            >
+              {syncState.settings.smartHideEnabled ? 'Đang BẬT' : 'Đang TẮT'}
+            </button>
+          </div>
+
+          <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[12.5px] font-medium text-white">Ẩn trên tất cả màn hình (Multi-monitor)</div>
+              <div className="text-[11px] text-slate-400">
+                Tắt = chỉ ẩn khung nằm cùng màn hình với app toàn màn hình
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void updateSmartHideSettings({
+                  smartHideAllMonitors: !syncState.settings.smartHideAllMonitors,
+                })
+              }
+              className={`px-3 py-1.5 rounded-lg text-[11.5px] font-medium border cursor-pointer ${
+                syncState.settings.smartHideAllMonitors
+                  ? 'bg-indigo-500/25 border-indigo-400/45 text-indigo-100'
+                  : 'bg-white/[0.05] border-white/10 text-slate-300'
+              }`}
+            >
+              {syncState.settings.smartHideAllMonitors ? 'Mọi màn hình' : 'Theo từng màn hình'}
+            </button>
+          </div>
+        </div>
+
+        {/* Do Not Disturb Quick Controls */}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-300 mr-1">
+            <BellOff className="w-3.5 h-3.5 text-amber-300" />
+            <span>Do Not Disturb:</span>
+          </span>
+          {[
+            { mins: 30, label: '30 phút' },
+            { mins: 60, label: '1 giờ' },
+            { mins: 480, label: '8 giờ' },
+          ].map((opt) => (
+            <button
+              key={opt.mins}
+              type="button"
+              onClick={() =>
+                void setDndMinutes(opt.mins).then(() =>
+                  setStatusMessage(`Đã bật Không làm phiền (DND) trong ${opt.label}.`),
+                )
+              }
+              className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-amber-500/20 border border-white/10 text-[11.5px] text-slate-200 cursor-pointer"
+            >
+              {opt.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() =>
+              void setDndMinutes(null).then(() =>
+                setStatusMessage('Đã tắt chế độ Không làm phiền (DND).'),
+              )
+            }
+            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-[11.5px] text-emerald-200 cursor-pointer"
+          >
+            Tắt DND ngay
+          </button>
+        </div>
+
+        {/* App Exclusion Editor */}
+        <div className="flex flex-col gap-2 pt-1 border-t border-white/[0.06]">
+          <div className="text-[12px] font-medium text-slate-300">
+            Danh sách tiến trình loại trừ (.exe) — Tự động ẩn khi ứng dụng đang mở ở tiền cảnh:
+          </div>
+          <form onSubmit={handleAddExcludedProcess} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newExeInput}
+              onChange={(e) => setNewExeInput(e.target.value)}
+              placeholder="Ví dụ: valorant-win64-shipping.exe, vlc.exe, zoom.exe..."
+              className="flex-1 px-3 py-1.5 rounded-xl bg-[#0a0d16] border border-white/10 text-[12px] text-white font-mono placeholder:text-slate-500 outline-none focus:border-indigo-400"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-[12px] text-white cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm .exe</span>
+            </button>
+          </form>
+          <div className="flex flex-wrap gap-1.5">
+            {syncState.settings.excludedProcesses.map((exe) => (
+              <span
+                key={exe}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0a0d16] border border-white/10 text-[11px] font-mono text-slate-300"
+              >
+                <span>{exe}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveExcludedProcess(exe)}
+                  className="text-slate-500 hover:text-rose-300 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Phase 5: Optional OpenAI-Compatible AI API (Windows Credential Manager) */}
+      <section className="rounded-2xl bg-[#121624] border border-white/[0.07] p-5 flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[14px] font-semibold text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-300" />
+              <span>Tích hợp AI API tùy chọn (OpenAI-compatible / Ollama)</span>
+            </h2>
+            <p className="text-[11.5px] text-slate-400 mt-0.5">
+              Chỉ dùng khi bạn chủ động bấm &ldquo;Giải thích AI&rdquo; trong Quick Dictionary. Tuyệt đối không tự gửi clipboard hay nội dung màn hình.
+            </p>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-full text-[11px] shrink-0 ${
+              syncState.aiKeyConfigured
+                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
+                : 'bg-white/[0.06] text-slate-400'
+            }`}
+          >
+            {syncState.aiKeyConfigured ? 'Key đã lưu an toàn (Credential Manager)' : 'Chưa lưu API Key'}
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveAi} className="flex flex-col gap-3 text-[12px]">
+          <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={aiEnabled}
+              onChange={(e) => setAiEnabled(e.target.checked)}
+              className="accent-indigo-500 w-4 h-4"
+            />
+            <span>Cho phép gọi AI giải thích sâu khi tôi bấm nút trong Quick Dictionary</span>
+          </label>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-slate-400">API Base URL (HTTPS hoặc localhost)</span>
+              <input
+                type="text"
+                value={aiBaseUrl}
+                onChange={(e) => setAiBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1"
+                className="px-3 py-1.5 rounded-xl bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-slate-400">Model</span>
+              <input
+                type="text"
+                value={aiModel}
+                onChange={(e) => setAiModel(e.target.value)}
+                placeholder="gpt-4o-mini"
+                className="px-3 py-1.5 rounded-xl bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+              />
+            </label>
+          </div>
+
+          <label className="flex flex-col gap-1">
+            <span className="text-slate-400 flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+              <span>API Key (để trống nếu giữ nguyên key cũ; lưu bằng Windows Credential Manager)</span>
+            </span>
+            <input
+              type="password"
+              value={aiKeyDraft}
+              onChange={(e) => setAiKeyDraft(e.target.value)}
+              placeholder={syncState.aiKeyConfigured ? '•••••••••••••••• (đã lưu)' : 'sk-...'}
+              className="px-3 py-1.5 rounded-xl bg-[#0a0d16] border border-white/10 text-white font-mono outline-none focus:border-indigo-400"
+            />
+          </label>
+
+          <div className="flex items-center justify-end gap-2">
+            {syncState.aiKeyConfigured && (
+              <button
+                type="button"
+                onClick={() => void handleClearAiKey()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Xóa Key</span>
+              </button>
+            )}
+            <button
+              type="submit"
+              className="px-4 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-medium cursor-pointer"
+            >
+              Lưu cấu hình AI
+            </button>
+          </div>
+        </form>
       </section>
 
       {/* Windows System & Auto-Start */}
