@@ -13,6 +13,15 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 use crate::audio::AudioService;
+use crate::commands::control_center::{
+    create_manual_backup_cmd, delete_custom_vocabulary_word_cmd, export_vocabulary_data_cmd,
+    get_autostart_status_cmd, get_data_licenses_cmd, get_overview_dashboard_cmd,
+    get_practice_question_cmd, import_vocabulary_data_cmd, install_piper_voice_cmd,
+    list_database_backups_cmd, open_control_center, reset_vocabulary_progress_cmd,
+    restore_database_backup_cmd, search_vocabulary_library_cmd, set_autostart_enabled_cmd,
+    set_vocabulary_ignored_cmd, submit_practice_answer_cmd, update_studio_settings_cmd,
+    upsert_vocabulary_word_cmd,
+};
 use crate::commands::{
     advance_ambient_word_scheduled, dismiss_review_preview, enter_review_typing_focus,
     exit_review_typing_focus, get_bootstrap_state, import_custom_vocab_pack, list_vocab_packs,
@@ -258,6 +267,25 @@ pub fn run() {
             exit_review_typing_focus,
             submit_review_answer,
             submit_review_preview_answer,
+            open_control_center,
+            get_overview_dashboard_cmd,
+            search_vocabulary_library_cmd,
+            upsert_vocabulary_word_cmd,
+            delete_custom_vocabulary_word_cmd,
+            set_vocabulary_ignored_cmd,
+            reset_vocabulary_progress_cmd,
+            export_vocabulary_data_cmd,
+            import_vocabulary_data_cmd,
+            get_practice_question_cmd,
+            submit_practice_answer_cmd,
+            update_studio_settings_cmd,
+            list_database_backups_cmd,
+            create_manual_backup_cmd,
+            restore_database_backup_cmd,
+            get_autostart_status_cmd,
+            set_autostart_enabled_cmd,
+            install_piper_voice_cmd,
+            get_data_licenses_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running IELTS Flow desktop application");

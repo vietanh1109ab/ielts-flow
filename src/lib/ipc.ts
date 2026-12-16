@@ -4,18 +4,28 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   Accent,
   AudioPlayResponse,
+  BackupFileDto,
   FrameTheme,
   LearningModeConfig,
+  LibrarySearchQuery,
+  LibrarySearchResponse,
+  OverviewDashboardDto,
+  PiperInstallProgress,
   QuestionType,
   ReviewHotkeyActionPayload,
+  ReviewQuestionDto,
   ReviewSubmissionResult,
+  StudioSettingsPatch,
   UiSyncPayload,
+  UpsertWordInput,
   VocabDisplayMode,
   VocabPackDto,
 } from './types';
 
 export const STATE_SYNC_EVENT = 'ieltsflow://state-sync';
 export const REVIEW_HOTKEY_ACTION_EVENT = 'ieltsflow://review-hotkey-action';
+export const CONTROL_CENTER_NAV_EVENT = 'ieltsflow://cc-navigate';
+export const PIPER_PROGRESS_EVENT = 'ieltsflow://piper-progress';
 
 export async function getBootstrapState(): Promise<UiSyncPayload> {
   return invoke<UiSyncPayload>('get_bootstrap_state');
@@ -179,5 +189,141 @@ export async function submitReviewPreviewAnswer(
     wordId,
     isCorrect,
     responseMs: responseMs ?? null,
+  });
+}
+
+// --- Phase 4 Control Center IPC ---
+
+export async function openControlCenter(initialTab?: string): Promise<void> {
+  return invoke<void>('open_control_center', { initialTab: initialTab ?? null });
+}
+
+export async function subscribeControlCenterNav(
+  handler: (tab: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>(CONTROL_CENTER_NAV_EVENT, (ev) => handler(ev.payload));
+}
+
+export async function subscribePiperProgress(
+  handler: (progress: PiperInstallProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<PiperInstallProgress>(PIPER_PROGRESS_EVENT, (ev) => handler(ev.payload));
+}
+
+export async function getOverviewDashboard(): Promise<OverviewDashboardDto> {
+  return invoke<OverviewDashboardDto>('get_overview_dashboard_cmd');
+}
+
+export async function searchVocabularyLibrary(
+  query: LibrarySearchQuery,
+): Promise<LibrarySearchResponse> {
+  return invoke<LibrarySearchResponse>('search_vocabulary_library_cmd', { query });
+}
+
+export async function upsertVocabularyWord(input: UpsertWordInput): Promise<number> {
+  return invoke<number>('upsert_vocabulary_word_cmd', { input });
+}
+
+export async function deleteCustomVocabularyWord(wordId: number): Promise<boolean> {
+  return invoke<boolean>('delete_custom_vocabulary_word_cmd', { wordId });
+}
+
+export async function setVocabularyIgnored(
+  wordId: number,
+  ignored: boolean,
+): Promise<void> {
+  return invoke<void>('set_vocabulary_ignored_cmd', { wordId, ignored });
+}
+
+export async function resetVocabularyProgress(wordId: number): Promise<void> {
+  return invoke<void>('reset_vocabulary_progress_cmd', { wordId });
+}
+
+export async function exportVocabularyData(
+  format: 'csv' | 'json',
+  query: LibrarySearchQuery,
+): Promise<string> {
+  return invoke<string>('export_vocabulary_data_cmd', { format, query });
+}
+
+export async function importVocabularyData(
+  format: 'csv' | 'json',
+  content: string,
+  packName: string,
+): Promise<number> {
+  return invoke<number>('import_vocabulary_data_cmd', {
+    format,
+    content,
+    packName,
+  });
+}
+
+export async function getPracticeQuestion(req: {
+  scope: string;
+  stage?: string;
+  topic?: string;
+  forcedType?: string;
+  step: number;
+}): Promise<ReviewQuestionDto | null> {
+  return invoke<ReviewQuestionDto | null>('get_practice_question_cmd', { req });
+}
+
+export async function submitPracticeAnswer(params: {
+  wordId: number;
+  questionType: QuestionType;
+  isCorrect: boolean;
+  usedHint: boolean;
+  responseMs: number;
+  explicitRating?: number;
+  typedAnswer?: string;
+}): Promise<ReviewSubmissionResult> {
+  return invoke<ReviewSubmissionResult>('submit_practice_answer_cmd', {
+    wordId: params.wordId,
+    questionType: params.questionType,
+    isCorrect: params.isCorrect,
+    usedHint: params.usedHint,
+    responseMs: params.responseMs,
+    explicitRating: params.explicitRating ?? null,
+    typedAnswer: params.typedAnswer ?? null,
+  });
+}
+
+export async function updateStudioSettings(
+  patch: StudioSettingsPatch,
+): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('update_studio_settings_cmd', { patch });
+}
+
+export async function listDatabaseBackups(): Promise<BackupFileDto[]> {
+  return invoke<BackupFileDto[]>('list_database_backups_cmd');
+}
+
+export async function createManualBackup(): Promise<BackupFileDto> {
+  return invoke<BackupFileDto>('create_manual_backup_cmd');
+}
+
+export async function restoreDatabaseBackup(filename: string): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('restore_database_backup_cmd', { filename });
+}
+
+export async function getAutostartStatus(): Promise<boolean> {
+  return invoke<boolean>('get_autostart_status_cmd');
+}
+
+export async function setAutostartEnabled(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>('set_autostart_enabled_cmd', { enabled });
+}
+
+export async function installPiperVoice(accent: Accent): Promise<string> {
+  return invoke<string>('install_piper_voice_cmd', { accent });
+}
+
+export async function getDataLicenses(): Promise<string> {
+  return invoke<string>('get_data_licenses_cmd');
+}
+
+export async function triggerReviewNow(forcedType?: string): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('trigger_review_now', {
+    forcedType: forcedType ?? null,
   });
 }

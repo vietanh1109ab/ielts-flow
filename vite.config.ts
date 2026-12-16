@@ -31,6 +31,7 @@ export default defineConfig({
       input: {
         vocabOverlay: resolve(__dirname, 'vocab-overlay.html'),
         reviewOverlay: resolve(__dirname, 'review-overlay.html'),
+        controlCenter: resolve(__dirname, 'control-center.html'),
       },
     },
   },

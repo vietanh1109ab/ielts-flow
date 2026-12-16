@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod library_repo;
 pub mod migrations;
 pub mod pack_repo;
 pub mod seed_loader;
@@ -36,5 +37,9 @@ impl Database {
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    pub fn replace_connection(&mut self, conn: Connection) {
+        self.conn = conn;
     }
 }

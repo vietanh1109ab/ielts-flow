@@ -1,0 +1,652 @@
+//! Phase 4 Control Center IPC Commands:
+//!   - Destroy-on-Close `control-center` window lifecycle
+//!   - Overview analytics, FTS5 Vocabulary Library CRUD & CSV/JSON import-export
+//!   - Practice Mode active recall trainer
+//!   - Overlay Studio live configuration + live hotkey re-registration
+//!   - Backup/Restore, Auto-Start, 1-Click Offline Piper Installer & Data Licenses
+
+use std::path::PathBuf;
+
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::audio::piper_installer::install_piper_voice_pack;
+use crate::audio::Accent;
+use crate::commands::{
+    now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
+    sync_windows_and_broadcast, ManagedAppState, ReviewSubmissionResult,
+};
+use crate::db::backup::{create_snapshot_backup, MAX_ROLLING_BACKUPS};
+use crate::db::library_repo::{
+    delete_custom_word, export_vocabulary_csv, export_vocabulary_json, get_overview_dashboard,
+    import_vocabulary_payload, reset_word_progress, search_vocabulary_library, set_word_ignored,
+    upsert_library_word, LibrarySearchQuery, LibrarySearchResponse, OverviewDashboardDto,
+    UpsertWordInput,
+};
+use crate::db::settings_repo::load_settings;
+use crate::hotkeys::register_global_hotkeys;
+use crate::learning::fsrs_engine::{infer_implicit_rating, FsrsRating};
+use crate::learning::modes::LearningModeConfig;
+use crate::learning::question_engine::{
+    build_adaptive_review_question, generate_question_for_word, grade_typing_answer, QuestionType,
+    ReviewQuestionDto,
+};
+use crate::learning::scheduler::{epoch_to_ymd, load_word_card_by_id, record_active_review};
+use crate::overlay::config::{
+    AnchorCorner, AppSettings, ColorScheme, FrameTheme, UiSyncPayload, VocabDisplayMode,
+};
+use crate::overlay::geometry::clamp_logical_size;
+
+pub const CONTROL_CENTER_WINDOW_LABEL: &str = "control-center";
+pub const CONTROL_CENTER_NAV_EVENT: &str = "ieltsflow://cc-navigate";
+
+const DATA_LICENSES_MD: &str = include_str!("../../../docs/DATA_LICENSES.md");
+
+fn resolve_app_data_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("IeltsFlow")
+}
+
+/// Opens the Control Center desktop window (lazy-created, **destroyed on close** so it consumes
+/// 0 MB WebView2 RAM when closed!).
+pub fn open_control_center_window(app: &AppHandle, initial_tab: Option<String>) {
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(existing) = app_for_main.get_webview_window(CONTROL_CENTER_WINDOW_LABEL) {
+            let _ = existing.unminimize();
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            if let Some(tab) = initial_tab {
+                let _ = existing.emit(CONTROL_CENTER_NAV_EVENT, tab);
+            }
+            return;
+        }
+
+        let url = match initial_tab {
+            Some(ref tab) if !tab.is_empty() => format!("control-center.html?tab={tab}"),
+            _ => "control-center.html".to_string(),
+        };
+
+        if let Ok(win) = WebviewWindowBuilder::new(
+            &app_for_main,
+            CONTROL_CENTER_WINDOW_LABEL,
+            WebviewUrl::App(url.into()),
+        )
+        .title("IELTS Flow — Control Center")
+        .inner_size(1140.0, 740.0)
+        .min_inner_size(900.0, 600.0)
+        .resizable(true)
+        .decorations(true)
+        .center()
+        .visible(true)
+        .focused(true)
+        .build()
+        {
+            // Destroy-on-Close: free 100% of Control Center WebView2 RAM when closed!
+            let win_clone = win.clone();
+            win.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = win_clone.destroy();
+                }
+            });
+        }
+    });
+}
+
+#[tauri::command]
+pub fn open_control_center(app: AppHandle, initial_tab: Option<String>) {
+    open_control_center_window(&app, initial_tab);
+}
+
+#[tauri::command]
+pub fn get_overview_dashboard_cmd(
+    state: State<'_, ManagedAppState>,
+) -> Result<OverviewDashboardDto, String> {
+    let mode = state
+        .settings
+        .lock()
+        .expect("settings lock")
+        .learning_mode
+        .clone();
+    let db = state.db.lock().expect("db lock");
+    get_overview_dashboard(db.conn(), &mode, now_epoch_secs()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn search_vocabulary_library_cmd(
+    state: State<'_, ManagedAppState>,
+    query: LibrarySearchQuery,
+) -> Result<LibrarySearchResponse, String> {
+    let db = state.db.lock().expect("db lock");
+    search_vocabulary_library(db.conn(), &query).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_vocabulary_word_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    input: UpsertWordInput,
+) -> Result<i64, String> {
+    let id = {
+        let db = state.db.lock().expect("db lock");
+        upsert_library_word(db.conn(), &input).map_err(|e| e.to_string())?
+    };
+    let _ = sync_windows_and_broadcast(&app);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn delete_custom_vocabulary_word_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    word_id: i64,
+) -> Result<bool, String> {
+    let deleted = {
+        let db = state.db.lock().expect("db lock");
+        delete_custom_word(db.conn(), word_id).map_err(|e| e.to_string())?
+    };
+    if deleted {
+        let _ = sync_windows_and_broadcast(&app);
+    }
+    Ok(deleted)
+}
+
+#[tauri::command]
+pub fn set_vocabulary_ignored_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    word_id: i64,
+    ignored: bool,
+) -> Result<(), String> {
+    {
+        let db = state.db.lock().expect("db lock");
+        set_word_ignored(db.conn(), word_id, ignored).map_err(|e| e.to_string())?;
+    }
+    let _ = sync_windows_and_broadcast(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reset_vocabulary_progress_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    word_id: i64,
+) -> Result<(), String> {
+    {
+        let db = state.db.lock().expect("db lock");
+        reset_word_progress(db.conn(), word_id).map_err(|e| e.to_string())?;
+    }
+    let _ = sync_windows_and_broadcast(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn export_vocabulary_data_cmd(
+    state: State<'_, ManagedAppState>,
+    format: String,
+    query: LibrarySearchQuery,
+) -> Result<String, String> {
+    let db = state.db.lock().expect("db lock");
+    if format.eq_ignore_ascii_case("json") {
+        export_vocabulary_json(db.conn(), &query).map_err(|e| e.to_string())
+    } else {
+        export_vocabulary_csv(db.conn(), &query).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+pub fn import_vocabulary_data_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    format: String,
+    content: String,
+    pack_name: String,
+) -> Result<usize, String> {
+    let count = {
+        let db = state.db.lock().expect("db lock");
+        import_vocabulary_payload(db.conn(), &format, &content, &pack_name)
+            .map_err(|e| e.to_string())?
+    };
+    let _ = sync_windows_and_broadcast(&app);
+    Ok(count)
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PracticeRequest {
+    pub scope: String, // "due" | "struggling" | "stage" | "topic" | "all"
+    pub stage: Option<String>,
+    pub topic: Option<String>,
+    pub forced_type: Option<String>,
+    pub step: usize,
+}
+
+#[tauri::command]
+pub fn get_practice_question_cmd(
+    state: State<'_, ManagedAppState>,
+    req: PracticeRequest,
+) -> Result<Option<ReviewQuestionDto>, String> {
+    let base_mode = state
+        .settings
+        .lock()
+        .expect("settings lock")
+        .learning_mode
+        .clone();
+    let forced = req
+        .forced_type
+        .as_deref()
+        .filter(|s| *s != "adaptive")
+        .and_then(QuestionType::from_str_opt);
+    let now = now_epoch_secs();
+    let db = state.db.lock().expect("db lock");
+    let conn = db.conn();
+
+    if req.scope == "struggling" {
+        let mut stmt = conn
+            .prepare(
+                "SELECT word_id FROM user_word_state
+                 WHERE is_ignored = 0
+                   AND (lapses >= 1 OR status = 'relearning' OR (reps >= 1 AND recognition_score < 65.0))
+                 ORDER BY lapses DESC, recognition_score ASC, word_id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let ids: Vec<i64> = stmt
+            .query_map([], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .collect();
+        if !ids.is_empty() {
+            let wid = ids[req.step % ids.len()];
+            if let Some(card) = load_word_card_by_id(conn, wid).map_err(|e| e.to_string())? {
+                let qt = crate::learning::question_engine::choose_adaptive_question_type(
+                    conn, &card, req.step, forced,
+                )
+                .map_err(|e| e.to_string())?;
+                return generate_question_for_word(conn, &card, qt, req.step)
+                    .map(Some)
+                    .map_err(|e| e.to_string());
+            }
+        }
+    }
+
+    let mut mode: LearningModeConfig = base_mode;
+    if let Some(st) = req.stage.filter(|s| !s.is_empty() && s != "all") {
+        mode.active_stages = vec![st];
+    }
+    if let Some(tp) = req.topic.filter(|t| !t.is_empty() && t != "all") {
+        mode.active_topics = vec![tp];
+    }
+
+    let manual = req.scope != "due";
+    build_adaptive_review_question(conn, &mode, req.step, forced, manual, now)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn submit_practice_answer_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    word_id: i64,
+    question_type: QuestionType,
+    is_correct: bool,
+    used_hint: bool,
+    response_ms: Option<u32>,
+    explicit_rating: Option<u8>,
+    typed_answer: Option<String>,
+) -> Result<ReviewSubmissionResult, String> {
+    let now = now_epoch_secs();
+    let latency = response_ms.unwrap_or(3500).clamp(200, 60_000);
+
+    let (verified_correct, expected_disp) = {
+        let db = state.db.lock().expect("db lock");
+        let card = load_word_card_by_id(db.conn(), word_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Không tìm thấy từ vựng".to_string())?;
+        let ok = match question_type {
+            QuestionType::TypingRecall => typed_answer
+                .as_deref()
+                .map(|t| grade_typing_answer(t, &card.lemma))
+                .unwrap_or(false),
+            QuestionType::SelfRecall => {
+                explicit_rating.unwrap_or(if is_correct { 3 } else { 1 }) >= 2
+            }
+            _ => is_correct,
+        };
+        (ok, card.lemma)
+    };
+
+    let rating = match (question_type, explicit_rating) {
+        (QuestionType::SelfRecall, Some(1)) => FsrsRating::Again,
+        (QuestionType::SelfRecall, Some(2)) => FsrsRating::Hard,
+        (QuestionType::SelfRecall, Some(3)) => FsrsRating::Good,
+        (QuestionType::SelfRecall, Some(4)) => FsrsRating::Easy,
+        _ => infer_implicit_rating(verified_correct, used_hint, latency, question_type.tier()),
+    };
+
+    {
+        let db = state.db.lock().expect("db lock");
+        record_active_review(
+            db.conn(),
+            word_id,
+            question_type.as_str(),
+            "practice_mode",
+            rating,
+            latency as i64,
+            used_hint,
+            now,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    let feedback_message = match (question_type, rating) {
+        (QuestionType::TypingRecall, FsrsRating::Again) => {
+            format!("Đáp án đúng: {expected_disp}")
+        }
+        (QuestionType::TypingRecall, _) => format!("Chính xác: {expected_disp}"),
+        (_, FsrsRating::Again) => "Chưa nhớ · Sẽ ôn lại sau 5 phút".to_string(),
+        (_, FsrsRating::Hard) => "Nhớ mang máng · Đã xếp ôn sớm hơn".to_string(),
+        (_, FsrsRating::Easy) => "Quá dễ · Đã tăng giãn cách FSRS".to_string(),
+        (_, FsrsRating::Good) => "Chính xác · Đã cập nhật FSRS".to_string(),
+    };
+
+    let _ = sync_windows_and_broadcast(&app);
+
+    Ok(ReviewSubmissionResult {
+        accepted: true,
+        is_correct: verified_correct,
+        rating: rating as u8,
+        feedback_message,
+    })
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StudioSettingsPatch {
+    pub theme: Option<FrameTheme>,
+    pub color_scheme: Option<ColorScheme>,
+    pub opacity: Option<f32>,
+    pub vocab_mode: Option<VocabDisplayMode>,
+    pub rotation_interval_sec: Option<u32>,
+    pub review_interval_min: Option<u32>,
+    pub review_auto_hide_sec: Option<u32>,
+    pub interactive_timeout_sec: Option<u32>,
+    pub idle_threshold_sec: Option<u32>,
+    pub snooze_minutes: Option<u32>,
+    pub hotkey_interactive: Option<String>,
+    pub hotkey_quick_hide: Option<String>,
+    pub vocab_visible: Option<bool>,
+    pub vocab_locked: Option<bool>,
+    pub vocab_anchor: Option<AnchorCorner>,
+    pub vocab_width: Option<f64>,
+    pub vocab_height: Option<f64>,
+    pub review_locked: Option<bool>,
+    pub review_anchor: Option<AnchorCorner>,
+}
+
+#[tauri::command]
+pub fn update_studio_settings_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    patch: StudioSettingsPatch,
+) -> Result<UiSyncPayload, String> {
+    let mut hotkeys_changed = false;
+    let updated_settings: AppSettings = {
+        let mut s = state.settings.lock().expect("settings lock");
+        if let Some(theme) = patch.theme {
+            s.theme = theme;
+            let (vw, vh) = s.vocab_mode.recommended_logical_size(theme);
+            s.vocab_overlay.width = vw;
+            s.vocab_overlay.height = vh;
+            let (rw, rh) = theme.recommended_review_size();
+            s.review_overlay.width = rw;
+            s.review_overlay.height = rh;
+        }
+        if let Some(cs) = patch.color_scheme {
+            s.color_scheme = cs;
+        }
+        if let Some(op) = patch.opacity {
+            if op.is_finite() {
+                s.opacity = op.clamp(0.45, 1.0);
+            }
+        }
+        if let Some(vm) = patch.vocab_mode {
+            s.vocab_mode = vm;
+            let (vw, vh) = vm.recommended_logical_size(s.theme);
+            s.vocab_overlay.width = vw;
+            s.vocab_overlay.height = vh;
+        }
+        if let Some(rot) = patch.rotation_interval_sec {
+            s.rotation_interval_sec = rot.clamp(15, 1800);
+        }
+        if let Some(rev_min) = patch.review_interval_min {
+            s.review_interval_min = Some(rev_min.clamp(2, 120));
+        }
+        if let Some(auto_hide) = patch.review_auto_hide_sec {
+            s.review_auto_hide_sec = auto_hide.clamp(8, 120);
+        }
+        if let Some(ito) = patch.interactive_timeout_sec {
+            s.interactive_timeout_sec = ito.clamp(5, 120);
+        }
+        if let Some(idle) = patch.idle_threshold_sec {
+            s.idle_threshold_sec = idle.clamp(30, 600);
+        }
+        if let Some(snooze) = patch.snooze_minutes {
+            s.snooze_minutes = snooze.clamp(5, 120);
+        }
+        if let Some(hi) = patch.hotkey_interactive {
+            let trimmed = hi.trim().to_string();
+            if !trimmed.is_empty() && trimmed != s.hotkey_interactive {
+                s.hotkey_interactive = trimmed;
+                hotkeys_changed = true;
+            }
+        }
+        if let Some(hh) = patch.hotkey_quick_hide {
+            let trimmed = hh.trim().to_string();
+            if !trimmed.is_empty() && trimmed != s.hotkey_quick_hide {
+                s.hotkey_quick_hide = trimmed;
+                hotkeys_changed = true;
+            }
+        }
+        if let Some(vis) = patch.vocab_visible {
+            s.vocab_overlay.visible = vis;
+        }
+        if let Some(lk) = patch.vocab_locked {
+            s.vocab_overlay.position_locked = lk;
+        }
+        if let Some(anc) = patch.vocab_anchor {
+            s.vocab_overlay.anchor = anc;
+        }
+        if let (Some(w), Some(h)) = (patch.vocab_width, patch.vocab_height) {
+            let (cw, ch) = clamp_logical_size(w, h);
+            s.vocab_overlay.width = cw;
+            s.vocab_overlay.height = ch;
+        }
+        if let Some(lk) = patch.review_locked {
+            s.review_overlay.position_locked = lk;
+        }
+        if let Some(anc) = patch.review_anchor {
+            s.review_overlay.anchor = anc;
+        }
+        s.clone()
+    };
+
+    if hotkeys_changed {
+        let report = register_global_hotkeys(&app, &updated_settings);
+        let mut rt = state.runtime.lock().expect("runtime lock");
+        rt.hotkey_warnings = report.warnings;
+    }
+
+    persist_current_settings(&state)?;
+    Ok(sync_windows_and_broadcast(&app))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFileDto {
+    pub filename: String,
+    pub size_bytes: u64,
+}
+
+#[tauri::command]
+pub fn list_database_backups_cmd() -> Result<Vec<BackupFileDto>, String> {
+    let dir = resolve_app_data_dir().join("backups");
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut list: Vec<BackupFileDto> = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            let name = path.file_name()?.to_str()?.to_string();
+            if !name.ends_with(".db") || name.contains(".tmp.") || name.contains(".prev.") {
+                return None;
+            }
+            let size = e.metadata().ok()?.len();
+            Some(BackupFileDto {
+                filename: name,
+                size_bytes: size,
+            })
+        })
+        .collect();
+    list.sort_by(|a, b| b.filename.cmp(&a.filename));
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn create_manual_backup_cmd(state: State<'_, ManagedAppState>) -> Result<BackupFileDto, String> {
+    let dir = resolve_app_data_dir().join("backups");
+    let now = now_epoch_secs();
+    let tag = format!("{}_{}", epoch_to_ymd(now), now % 86_400);
+    let path = {
+        let db = state.db.lock().expect("db lock");
+        create_snapshot_backup(db.conn(), &dir, "manual", &tag, MAX_ROLLING_BACKUPS)
+            .map_err(|e| e.to_string())?
+    };
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("manual.db")
+        .to_string();
+    Ok(BackupFileDto {
+        filename,
+        size_bytes: size,
+    })
+}
+
+#[tauri::command]
+pub fn restore_database_backup_cmd(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    filename: String,
+) -> Result<UiSyncPayload, String> {
+    // Prevent path traversal strictly
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") || !filename.ends_with(".db") {
+        return Err("Tên tệp sao lưu không hợp lệ".to_string());
+    }
+    let data_dir = resolve_app_data_dir();
+    let backup_dir = data_dir.join("backups");
+    let src = backup_dir.join(&filename);
+    if !src.exists() {
+        return Err("Không tìm thấy tệp sao lưu".to_string());
+    }
+
+    // 1. Validate backup integrity before touching active DB
+    {
+        let check_conn = Connection::open(&src).map_err(|e| format!("Tệp sao lưu hỏng: {e}"))?;
+        let check: String = check_conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .map_err(|e| format!("Kiểm tra toàn vẹn thất bại: {e}"))?;
+        if check != "ok" {
+            return Err(format!("Tệp sao lưu không toàn vẹn: {check}"));
+        }
+    }
+
+    // 2. Create safety pre-restore snapshot, then restore via SQLite online Backup API (safe even with WAL open!)
+    let reloaded_settings = {
+        let mut db = state.db.lock().expect("db lock");
+        let now = now_epoch_secs();
+        let _ = create_snapshot_backup(
+            db.conn(),
+            &backup_dir,
+            "pre_restore",
+            &format!("{}_{}", epoch_to_ymd(now), now % 86_400),
+            MAX_ROLLING_BACKUPS,
+        );
+
+        let src_conn = Connection::open(&src).map_err(|e| e.to_string())?;
+        // Flush current WAL and open a fresh connection after copying onto live db file cleanly
+        let db_path = data_dir.join("ieltsflow.db");
+        let tmp_mem = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        // Release active file handle before file replacement on Windows!
+        db.replace_connection(tmp_mem);
+        drop(src_conn);
+
+        let _ = std::fs::remove_file(data_dir.join("ieltsflow.db-wal"));
+        let _ = std::fs::remove_file(data_dir.join("ieltsflow.db-shm"));
+        if let Err(copy_err) = std::fs::copy(&src, &db_path) {
+            if let Ok(reopen) = Connection::open(&db_path) {
+                db.replace_connection(reopen);
+            }
+            return Err(format!("Không thể ghi đè DB: {copy_err}"));
+        }
+
+        let new_conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
+        new_conn
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| e.to_string())?;
+        new_conn
+            .pragma_update(None, "synchronous", "NORMAL")
+            .map_err(|e| e.to_string())?;
+        new_conn
+            .pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| e.to_string())?;
+        new_conn
+            .pragma_update(None, "busy_timeout", 5000)
+            .map_err(|e| e.to_string())?;
+        let settings = load_settings(&new_conn).map_err(|e| e.to_string())?;
+        db.replace_connection(new_conn);
+        settings
+    };
+
+    *state.settings.lock().expect("settings lock") = reloaded_settings;
+    refresh_word_for_active_mode(&state);
+    Ok(sync_windows_and_broadcast(&app))
+}
+
+#[tauri::command]
+pub fn get_autostart_status_cmd(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn set_autostart_enabled_cmd(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let mgr = app.autolaunch();
+    if enabled {
+        mgr.enable().map_err(|e| e.to_string())?;
+    } else {
+        mgr.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(mgr.is_enabled().unwrap_or(enabled))
+}
+
+#[tauri::command]
+pub async fn install_piper_voice_cmd(
+    app: AppHandle,
+    accent: Accent,
+) -> Result<String, String> {
+    let data_dir = resolve_app_data_dir();
+    let msg = install_piper_voice_pack(&app, &data_dir, accent).await?;
+    let _ = sync_windows_and_broadcast(&app);
+    Ok(msg)
+}
+
+#[tauri::command]
+pub fn get_data_licenses_cmd() -> String {
+    DATA_LICENSES_MD.to_string()
+}

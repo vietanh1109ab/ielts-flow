@@ -43,22 +43,37 @@ fn ephemeral_store() -> &'static Mutex<EphemeralState> {
     })
 }
 
+static PRIMARY_SHORTCUTS: OnceLock<Mutex<Vec<Shortcut>>> = OnceLock::new();
+
+fn primary_store() -> &'static Mutex<Vec<Shortcut>> {
+    PRIMARY_SHORTCUTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
 pub fn register_global_hotkeys(
     app: &AppHandle,
     settings: &AppSettings,
 ) -> HotkeyRegistrationReport {
+    let mut store = primary_store().lock().expect("primary hotkey lock");
+    let gs = app.global_shortcut();
+    for old in store.drain(..) {
+        let _ = gs.unregister(old);
+    }
+
     let mut report = HotkeyRegistrationReport::default();
 
     let interactive_str = settings.hotkey_interactive.clone();
     match parse_shortcut_label(&interactive_str) {
         Ok(shortcut) => {
-            let res = app.global_shortcut().on_shortcut(shortcut, |app, _s, event| {
+            let res = gs.on_shortcut(shortcut, |app, _s, event| {
                 if event.state() == ShortcutState::Pressed {
                     let _ = trigger_toggle_interactive(app);
                 }
             });
             match res {
-                Ok(()) => report.interactive_ok = true,
+                Ok(()) => {
+                    report.interactive_ok = true;
+                    store.push(shortcut);
+                }
                 Err(e) => {
                     let msg = format!(
                         "Không đăng ký được phím tắt Interactive ({interactive_str}): {e}. Dùng System Tray thay thế."
@@ -78,13 +93,16 @@ pub fn register_global_hotkeys(
     let hide_str = settings.hotkey_quick_hide.clone();
     match parse_shortcut_label(&hide_str) {
         Ok(shortcut) => {
-            let res = app.global_shortcut().on_shortcut(shortcut, |app, _s, event| {
+            let res = gs.on_shortcut(shortcut, |app, _s, event| {
                 if event.state() == ShortcutState::Pressed {
                     let _ = trigger_toggle_quick_hide(app);
                 }
             });
             match res {
-                Ok(()) => report.quick_hide_ok = true,
+                Ok(()) => {
+                    report.quick_hide_ok = true;
+                    store.push(shortcut);
+                }
                 Err(e) => {
                     let msg = format!(
                         "Không đăng ký được phím tắt Quick Hide ({hide_str}): {e}. Dùng System Tray thay thế."

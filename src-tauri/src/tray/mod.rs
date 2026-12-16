@@ -3,6 +3,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::commands::control_center::open_control_center_window;
 use crate::commands::{
     now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
     sync_windows_and_broadcast, trigger_open_review, trigger_snooze_review, trigger_temporary_hide,
@@ -29,6 +30,14 @@ pub fn setup_system_tray(
         "Tạm ẩn / Hiện ngay (Phím tắt bận — dùng Tray)"
     };
 
+    let open_cc = MenuItem::with_id(
+        app,
+        "open_control_center",
+        "★ Mở Control Center (Dashboard & Studio)",
+        true,
+        None::<&str>,
+    )?;
+    let cc_sep = PredefinedMenuItem::separator(app)?;
     let toggle_vocab =
         MenuItem::with_id(app, "toggle_vocab", "Bật/Tắt Vocabulary Overlay", true, None::<&str>)?;
     let preview_review = MenuItem::with_id(
@@ -285,6 +294,8 @@ pub fn setup_system_tray(
     let menu = Menu::with_items(
         app,
         &[
+            &open_cc,
+            &cc_sep,
             &toggle_vocab,
             &preview_review,
             &review_types_submenu,
@@ -327,6 +338,9 @@ pub fn setup_system_tray(
 fn handle_tray_action(app: &AppHandle, id: &str) {
     let managed = app.state::<ManagedAppState>();
     match id {
+        "open_control_center" => {
+            open_control_center_window(app, None);
+        }
         "toggle_vocab" => {
             // Strict lock order: settings -> runtime
             {

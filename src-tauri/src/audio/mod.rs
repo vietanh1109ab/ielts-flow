@@ -10,6 +10,8 @@
 //!   - Atomic `.tmp` write + RIFF header verification + corrupt-cache eviction.
 //!   - Piper spawns with `CREATE_NO_WINDOW` (zero console flash, zero focus theft).
 
+pub mod piper_installer;
+
 use std::fs::File;
 use std::io::BufReader;
 use std::panic::{catch_unwind, AssertUnwindSafe};

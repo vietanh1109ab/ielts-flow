@@ -1,3 +1,5 @@
+pub mod control_center;
+
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 

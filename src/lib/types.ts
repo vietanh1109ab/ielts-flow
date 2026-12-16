@@ -182,3 +182,129 @@ export interface UiSyncPayload {
   learningSummary: LearningSummaryDto;
   hotkeyWarnings: string[];
 }
+
+export interface DailyMetricPoint {
+  dateYmd: string;
+  newWords: number;
+  reviewsCompleted: number;
+  reviewsCorrect: number;
+  activeStudySeconds: number;
+}
+
+export interface StageProgressPoint {
+  stage: string;
+  label: string;
+  total: number;
+  learned: number;
+  mastered: number;
+}
+
+export interface OverviewDashboardDto {
+  totalDeckSize: number;
+  newWordsToday: number;
+  effectiveNewCap: number;
+  reviewsToday: number;
+  reviewsCorrectToday: number;
+  accuracyPct: number;
+  masteredTotal: number;
+  learningTotal: number;
+  dueCount: number;
+  strugglingCount: number;
+  streakDays: number;
+  activeStudySecondsToday: number;
+  dailyHistory: DailyMetricPoint[];
+  stageBreakdown: StageProgressPoint[];
+}
+
+export interface LibrarySearchQuery {
+  search: string;
+  stage: string;
+  topic: string;
+  itemType: string;
+  statusFilter: string;
+  limit: number;
+  offset: number;
+}
+
+export interface LibraryWordRow {
+  id: number;
+  lemma: string;
+  pos: string;
+  itemType: string;
+  ipaUk: string;
+  ipaUs: string;
+  meaningVi: string;
+  meaningViDetail: string;
+  exampleEn: string;
+  collocation: string;
+  stage: string;
+  cefrRef: string;
+  topic: string;
+  isCustom: boolean;
+  verificationStatus: string;
+  isFavorite: boolean;
+  isIgnored: boolean;
+  status: string;
+  stability: number;
+  difficulty: number;
+  reps: number;
+  lapses: number;
+  recognitionScore: number;
+  productionScore: number;
+  dueAtEpoch: number;
+}
+
+export interface LibrarySearchResponse {
+  items: LibraryWordRow[];
+  totalCount: number;
+}
+
+export interface UpsertWordInput {
+  id: number | null;
+  lemma: string;
+  pos: string;
+  itemType: string;
+  ipaUk: string;
+  ipaUs: string;
+  meaningVi: string;
+  meaningViDetail: string;
+  exampleEn: string;
+  collocation: string;
+  stage: string;
+  cefrRef: string;
+  topic: string;
+}
+
+export interface StudioSettingsPatch {
+  theme?: FrameTheme;
+  colorScheme?: ColorScheme;
+  opacity?: number;
+  vocabMode?: VocabDisplayMode;
+  rotationIntervalSec?: number;
+  reviewIntervalMin?: number;
+  reviewAutoHideSec?: number;
+  interactiveTimeoutSec?: number;
+  idleThresholdSec?: number;
+  snoozeMinutes?: number;
+  hotkeyInteractive?: string;
+  hotkeyQuickHide?: string;
+  vocabVisible?: boolean;
+  vocabLocked?: boolean;
+  vocabAnchor?: AnchorCorner;
+  vocabWidth?: number;
+  vocabHeight?: number;
+  reviewLocked?: boolean;
+  reviewAnchor?: AnchorCorner;
+}
+
+export interface BackupFileDto {
+  filename: string;
+  sizeBytes: number;
+}
+
+export interface PiperInstallProgress {
+  accent: string;
+  stage: string;
+  percent: number;
+  message: string;
+}
