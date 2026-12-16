@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio::AudioCapabilityStatus;
 use crate::learning::modes::LearningModeConfig;
+use crate::learning::question_engine::ReviewQuestionDto;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -103,6 +104,10 @@ pub struct AppSettings {
     pub interactive_timeout_sec: u32,
     pub hotkey_interactive: String,
     pub hotkey_quick_hide: String,
+    pub review_interval_min: Option<u32>,
+    pub review_auto_hide_sec: u32,
+    pub idle_threshold_sec: u32,
+    pub snooze_minutes: u32,
     pub learning_mode: LearningModeConfig,
     pub vocab_overlay: OverlayPlacement,
     pub review_overlay: OverlayPlacement,
@@ -119,6 +124,10 @@ impl Default for AppSettings {
             interactive_timeout_sec: 12,
             hotkey_interactive: "Alt+Shift+I".to_string(),
             hotkey_quick_hide: "Alt+Shift+H".to_string(),
+            review_interval_min: None,
+            review_auto_hide_sec: 25,
+            idle_threshold_sec: 90,
+            snooze_minutes: 15,
             learning_mode: LearningModeConfig::default(),
             vocab_overlay: OverlayPlacement {
                 monitor_id: None,
@@ -135,8 +144,8 @@ impl Default for AppSettings {
                 anchor: AnchorCorner::BottomLeft,
                 offset_x: 18.0,
                 offset_y: 18.0,
-                width: 392.0,
-                height: 272.0,
+                width: 408.0,
+                height: 290.0,
                 visible: false,
                 position_locked: false,
             },
@@ -183,26 +192,17 @@ pub struct ReviewOptionDto {
     pub is_correct: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewPreviewDto {
-    pub word_id: i64,
-    pub prompt: String,
-    pub question_type_label: String,
-    pub options: Vec<ReviewOptionDto>,
-    pub example_en: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiSyncPayload {
     pub settings: AppSettings,
     pub interactive_mode: bool,
     pub temporarily_hidden: bool,
+    pub typing_focus_active: bool,
     pub current_word: WordCardDto,
     pub daily_progress_count: usize,
     pub daily_progress_target: usize,
-    pub review_preview: ReviewPreviewDto,
+    pub review_preview: ReviewQuestionDto,
     pub learning_summary: LearningSummaryDto,
     pub hotkey_warnings: Vec<String>,
 }
@@ -247,14 +247,14 @@ impl VocabDisplayMode {
 impl FrameTheme {
     pub fn recommended_review_size(self) -> (f64, f64) {
         match self {
-            FrameTheme::ObsidianGlass => (344.0, 246.0),
-            FrameTheme::ChibiOwl => (356.0, 282.0),
-            FrameTheme::DynamicCapsule => (396.0, 178.0),
-            FrameTheme::CozyChibiCat => (388.0, 252.0),
-            FrameTheme::ChibiFoxBubble => (392.0, 272.0),
-            FrameTheme::ChamferHud => (376.0, 278.0),
-            FrameTheme::FrostedCloud => (372.0, 256.0),
-            FrameTheme::RibbonBookmark => (362.0, 266.0),
+            FrameTheme::ObsidianGlass => (360.0, 268.0),
+            FrameTheme::ChibiOwl => (370.0, 298.0),
+            FrameTheme::DynamicCapsule => (416.0, 236.0),
+            FrameTheme::CozyChibiCat => (398.0, 278.0),
+            FrameTheme::ChibiFoxBubble => (408.0, 290.0),
+            FrameTheme::ChamferHud => (392.0, 294.0),
+            FrameTheme::FrostedCloud => (394.0, 288.0),
+            FrameTheme::RibbonBookmark => (378.0, 284.0),
         }
     }
 }

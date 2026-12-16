@@ -2,7 +2,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::audio::{Accent, AudioPlayResponse, AudioService};
 use crate::db::pack_repo::{
@@ -11,16 +12,21 @@ use crate::db::pack_repo::{
 };
 use crate::db::settings_repo::{save_settings, toggle_word_favorite};
 use crate::db::Database;
-use crate::learning::fsrs_engine::infer_implicit_rating;
+use crate::hotkeys::{
+    sync_ephemeral_review_hotkeys, ReviewHotkeyActionPayload, REVIEW_HOTKEY_ACTION_EVENT,
+};
+use crate::learning::fsrs_engine::{infer_implicit_rating, FsrsRating};
 use crate::learning::modes::LearningModeConfig;
+use crate::learning::question_engine::{
+    build_adaptive_review_question, generate_question_for_word, grade_typing_answer, QuestionType,
+    ReviewQuestionDto,
+};
 use crate::learning::scheduler::{
     get_daily_stats, load_word_card_by_id, mark_fast_track_verify, mark_needs_learning,
-    pick_next_ambient_word, pick_review_target_with_distractors, record_active_review,
-    record_passive_exposure_gated, total_word_count,
+    pick_next_ambient_word, record_active_review, record_passive_exposure_gated, total_word_count,
 };
 use crate::overlay::config::{
-    AppSettings, FrameTheme, LearningSummaryDto, ReviewOptionDto, ReviewPreviewDto, UiSyncPayload,
-    VocabDisplayMode, WordCardDto,
+    AppSettings, FrameTheme, LearningSummaryDto, UiSyncPayload, VocabDisplayMode, WordCardDto,
 };
 use crate::overlay::geometry::{
     apply_bottom_right_resize, clamp_logical_size, compute_clamped_rect, rect_to_placement_offset,
@@ -29,17 +35,28 @@ use crate::overlay::geometry::{
 use crate::overlay::state::OverlayRuntimeState;
 use crate::windows_native::monitors::enumerate_monitors;
 use crate::windows_native::overlay_style::{
-    apply_overlay_window_styles, apply_physical_rect, hide_overlay, set_click_through,
+    apply_overlay_window_styles, apply_physical_rect, clear_typing_focus_flag,
+    enter_opt_in_typing_focus, exit_opt_in_typing_focus, hide_overlay, set_click_through,
     show_without_focus,
 };
 
 pub const STATE_SYNC_EVENT: &str = "ieltsflow://state-sync";
 pub const VOCAB_WINDOW_LABEL: &str = "vocab-overlay";
 pub const REVIEW_WINDOW_LABEL: &str = "review-overlay";
+const REVIEW_FEEDBACK_HOLD_MS: u64 = 1050;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSubmissionResult {
+    pub accepted: bool,
+    pub is_correct: bool,
+    pub rating: u8,
+    pub feedback_message: String,
+}
 
 /// Strict global lock acquisition order to eliminate deadlocks:
 /// `settings` -> `runtime` -> `db`.
-/// (`audio` is lock-free via internal channel.)
+/// (`audio` is lock-free via internal bounded channel.)
 pub struct ManagedAppState {
     pub settings: Mutex<AppSettings>,
     pub runtime: Mutex<OverlayRuntimeState>,
@@ -73,68 +90,27 @@ fn fallback_word_card() -> WordCardDto {
     }
 }
 
-pub fn build_review_preview_from_db(
-    conn: &Connection,
-    mode: &LearningModeConfig,
-    review_step: usize,
-    now_epoch: i64,
-) -> ReviewPreviewDto {
-    let (target, distractors) = pick_review_target_with_distractors(conn, mode, review_step, now_epoch)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| {
-            (
-                fallback_word_card(),
-                vec![
-                    "Thay thế, đổi mới".to_string(),
-                    "Phát triển mở rộng".to_string(),
-                ],
-            )
-        });
-
-    let correct_slot = ((target.id.unsigned_abs() as usize) + review_step) % 3;
-    let mut options = Vec::with_capacity(3);
-    let mut d_idx = 0usize;
-    for slot in 0..3 {
-        if slot == correct_slot {
-            options.push(ReviewOptionDto {
-                index: slot,
-                label: target.meaning_vi.clone(),
-                is_correct: true,
-            });
-        } else {
-            let label = distractors
-                .get(d_idx)
-                .cloned()
-                .unwrap_or_else(|| "Thay thế".to_string());
-            d_idx += 1;
-            options.push(ReviewOptionDto {
-                index: slot,
-                label,
-                is_correct: false,
-            });
-        }
-    }
-
-    let prompt = if target.item_type == "word" {
-        format!("{} nghĩa là gì?", target.lemma)
-    } else {
-        format!("Cụm \"{}\" nghĩa là gì?", target.lemma)
-    };
-    let question_type_label = if target.status == "fast_track_verify" {
-        "VERIFY · Xác nhận đã biết".to_string()
-    } else if target.item_type != "word" {
-        "QUICK CHECK · Phrase".to_string()
-    } else {
-        "QUICK CHECK · Meaning".to_string()
-    };
-
-    ReviewPreviewDto {
-        word_id: target.id,
-        prompt,
-        question_type_label,
-        options,
-        example_en: target.example_en,
+fn idle_review_placeholder() -> ReviewQuestionDto {
+    let fb = fallback_word_card();
+    ReviewQuestionDto {
+        word_id: 0,
+        question_type: QuestionType::EnToVi,
+        question_tier: 0,
+        question_type_label: "ACTIVE RECALL".to_string(),
+        prompt: String::new(),
+        prompt_sub: None,
+        options: Vec::new(),
+        example_en: fb.example_en,
+        lemma: fb.lemma,
+        pos: fb.pos,
+        item_type: fb.item_type,
+        ipa_uk: fb.ipa_uk,
+        meaning_vi: fb.meaning_vi,
+        collocation: fb.collocation,
+        hint_text: None,
+        masked_hint: None,
+        expected_answer: None,
+        auto_play_audio: false,
     }
 }
 
@@ -157,17 +133,53 @@ fn empty_deck_placeholder_card() -> WordCardDto {
     }
 }
 
-pub fn build_sync_payload(managed: &ManagedAppState) -> UiSyncPayload {
-    build_sync_payload_with_review_flag(managed).0
+pub fn build_review_question_from_db(
+    conn: &Connection,
+    mode: &LearningModeConfig,
+    review_step: usize,
+    forced_type: Option<QuestionType>,
+    manual_trigger: bool,
+    now_epoch: i64,
+) -> Option<ReviewQuestionDto> {
+    let found = build_adaptive_review_question(
+        conn,
+        mode,
+        review_step,
+        forced_type,
+        manual_trigger,
+        now_epoch,
+    )
+    .ok()
+    .flatten();
+    if found.is_some() {
+        return found;
+    }
+    if manual_trigger {
+        let fb = fallback_word_card();
+        let qt = forced_type.unwrap_or(QuestionType::EnToVi);
+        return generate_question_for_word(conn, &fb, qt, review_step).ok();
+    }
+    None
 }
 
-fn build_sync_payload_with_review_flag(managed: &ManagedAppState) -> (UiSyncPayload, bool) {
+struct SyncSnapshot {
+    payload: UiSyncPayload,
+    review_visible: bool,
+    review_feedback_pending: bool,
+    active_review_type: Option<QuestionType>,
+}
+
+pub fn build_sync_payload(managed: &ManagedAppState) -> UiSyncPayload {
+    build_sync_snapshot(managed).payload
+}
+
+fn build_sync_snapshot(managed: &ManagedAppState) -> SyncSnapshot {
     // Strict lock order: settings -> runtime -> db (each released before next)
     let settings = managed.settings.lock().expect("settings lock").clone();
     let runtime = managed.runtime.lock().expect("runtime lock").clone();
     let now = now_epoch_secs();
 
-    let (current_word, review_preview, stats, total_deck_size) = {
+    let (current_word, stats, total_deck_size) = {
         let db = managed.db.lock().expect("db lock");
         let conn = db.conn();
 
@@ -191,8 +203,6 @@ fn build_sync_payload_with_review_flag(managed: &ManagedAppState) -> (UiSyncPayl
                 .unwrap_or_else(fallback_word_card)
         };
 
-        let preview =
-            build_review_preview_from_db(conn, &settings.learning_mode, runtime.review_word_index, now);
         let daily = get_daily_stats(conn, &settings.learning_mode, now).unwrap_or(
             crate::learning::scheduler::DailyLearningStats {
                 new_words_today: 0,
@@ -203,8 +213,17 @@ fn build_sync_payload_with_review_flag(managed: &ManagedAppState) -> (UiSyncPayl
             },
         );
         let deck_size = total_word_count(conn).unwrap_or(0);
-        (word, preview, daily, deck_size)
+        (word, daily, deck_size)
     };
+
+    // Only emit the cached active question when review is open (avoids wasteful DB queries and close flashes!)
+    let active_review_type = runtime
+        .active_review_question
+        .as_ref()
+        .map(|q| q.question_type);
+    let review_preview = runtime
+        .active_review_question
+        .unwrap_or_else(idle_review_placeholder);
 
     let (daily_progress_count, daily_progress_target) = if stats.effective_new_cap > 0 {
         (
@@ -226,11 +245,12 @@ fn build_sync_payload_with_review_flag(managed: &ManagedAppState) -> (UiSyncPayl
         audio_status: managed.audio.capability_status(),
     };
 
-    (
-        UiSyncPayload {
+    SyncSnapshot {
+        payload: UiSyncPayload {
             settings,
             interactive_mode: runtime.interactive_mode,
             temporarily_hidden: runtime.temporarily_hidden,
+            typing_focus_active: runtime.typing_focus_active,
             current_word,
             daily_progress_count,
             daily_progress_target,
@@ -238,8 +258,10 @@ fn build_sync_payload_with_review_flag(managed: &ManagedAppState) -> (UiSyncPayl
             learning_summary,
             hotkey_warnings: runtime.hotkey_warnings,
         },
-        runtime.review_visible,
-    )
+        review_visible: runtime.review_visible,
+        review_feedback_pending: runtime.review_feedback_pending,
+        active_review_type,
+    }
 }
 
 /// Records passive exposure (when dwell >= `min_dwell_secs`) and rotates to the next scheduled
@@ -324,18 +346,34 @@ pub fn refresh_word_for_active_mode(managed: &ManagedAppState) {
     }
 }
 
-/// Computes target rects & broadcasts state, marshaling all Win32/WebView2 operations onto the
-/// main GUI thread (`run_on_main_thread`) to prevent cross-thread Win32/WebView2 races.
+fn restore_typing_focus_on_main(app: &AppHandle, prev_hwnd: Option<isize>) {
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let win = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL);
+        exit_opt_in_typing_focus(win.as_ref(), prev_hwnd);
+    });
+}
+
+/// Computes target rects & broadcasts state, marshaling all Win32/WebView2 & scoped ephemeral
+/// hotkey operations onto the main GUI thread (`run_on_main_thread`).
 pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
     let managed = app.state::<ManagedAppState>();
-    let (payload, review_flag) = build_sync_payload_with_review_flag(&managed);
+    let snap = build_sync_snapshot(&managed);
+    let payload = snap.payload;
     let monitors = enumerate_monitors();
 
     let vocab_rect = compute_clamped_rect(&payload.settings.vocab_overlay, &monitors);
     let review_rect = compute_clamped_rect(&payload.settings.review_overlay, &monitors);
     let vocab_visible = payload.settings.vocab_overlay.visible && !payload.temporarily_hidden;
-    let review_visible = review_flag && !payload.temporarily_hidden;
+    let review_visible = snap.review_visible && !payload.temporarily_hidden;
     let interactive_mode = payload.interactive_mode;
+    let typing_focus_active = payload.typing_focus_active;
+    let ephemeral_type = if review_visible && !typing_focus_active && !snap.review_feedback_pending
+    {
+        snap.active_review_type
+    } else {
+        None
+    };
     let review_width = payload.settings.review_overlay.width;
     let review_height = payload.settings.review_overlay.height;
 
@@ -352,6 +390,9 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
                 let _ = hide_overlay(&win);
             }
         }
+
+        // Ephemeral Review Hotkeys: strictly scoped to active QuestionType, disabled when hidden/typing/feedback
+        sync_ephemeral_review_hotkeys(&app_for_main, ephemeral_type);
 
         // Sync Review Overlay (Lazy-create on demand, destroy on hide to conserve WebView2 RAM)
         if review_visible {
@@ -370,23 +411,39 @@ pub fn sync_windows_and_broadcast(app: &AppHandle) -> UiSyncPayload {
                 .skip_taskbar(true)
                 .resizable(false)
                 .focused(false)
-                .focusable(false)
+                .focusable(false) // Strictly non-focusable until user explicitly opts into Typing Recall!
                 .visible(false)
                 .inner_size(review_width, review_height)
                 .build()
                 .ok()
                 .map(|w| {
                     let _ = apply_overlay_window_styles(&w);
+                    // Guard against Alt+F4 or OS close while Review is open/focused!
+                    let close_app = app_for_main.clone();
+                    w.on_window_event(move |event| {
+                        if matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                            clear_typing_focus_flag();
+                            sync_ephemeral_review_hotkeys(&close_app, None);
+                            let managed = close_app.state::<ManagedAppState>();
+                            let mut rt = managed.runtime.lock().expect("runtime lock");
+                            if rt.review_visible {
+                                let _ = rt.close_review_session(false);
+                            }
+                        }
+                    });
                     w
                 }),
             };
 
             if let Some(win) = review_win {
                 let _ = apply_physical_rect(&win, review_rect);
-                let _ = set_click_through(&win, false);
-                let _ = show_without_focus(&win, false);
+                if !typing_focus_active {
+                    let _ = set_click_through(&win, false);
+                    let _ = show_without_focus(&win, false);
+                }
             }
         } else if let Some(win) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
+            exit_opt_in_typing_focus(Some(&win), None);
             let _ = win.destroy();
         }
     });
@@ -399,6 +456,270 @@ pub fn persist_current_settings(managed: &ManagedAppState) -> Result<(), String>
     let settings = managed.settings.lock().expect("settings lock").clone();
     let db = managed.db.lock().expect("db lock");
     save_settings(db.conn(), &settings).map_err(|e| e.to_string())
+}
+
+fn spawn_review_auto_hide_timer(app: &AppHandle, gen_token: u64, timeout_sec: u32) {
+    if timeout_sec == 0 {
+        return;
+    }
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(timeout_sec as u64)).await;
+        let (dismissed, prev_hwnd) = {
+            let managed = app_clone.state::<ManagedAppState>();
+            let mut rt = managed.runtime.lock().expect("runtime lock");
+            rt.auto_dismiss_review_if_current(gen_token)
+        };
+        if dismissed {
+            if prev_hwnd.is_some() {
+                restore_typing_focus_on_main(&app_clone, prev_hwnd);
+            }
+            let _ = sync_windows_and_broadcast(&app_clone);
+        }
+    });
+}
+
+fn spawn_review_feedback_close_timer(app: &AppHandle, gen_token: u64) {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(REVIEW_FEEDBACK_HOLD_MS)).await;
+        let closed = {
+            let managed = app_clone.state::<ManagedAppState>();
+            let mut rt = managed.runtime.lock().expect("runtime lock");
+            rt.finish_review_feedback_if_current(gen_token)
+        };
+        if closed {
+            let _ = sync_windows_and_broadcast(&app_clone);
+        }
+    });
+}
+
+/// Opens a fresh adaptive Active Recall question (from automatic micro-pause trigger or manual Tray click).
+pub fn trigger_open_review(
+    app: &AppHandle,
+    forced_type: Option<QuestionType>,
+    manual_trigger: bool,
+) -> UiSyncPayload {
+    let managed = app.state::<ManagedAppState>();
+    let (mode, auto_hide_sec) = {
+        let s = managed.settings.lock().expect("settings lock");
+        (s.learning_mode.clone(), s.review_auto_hide_sec)
+    };
+    let (review_step, already_blocked) = {
+        let rt = managed.runtime.lock().expect("runtime lock");
+        let blocked = !manual_trigger && (rt.temporarily_hidden || rt.review_visible);
+        (rt.review_word_index, blocked)
+    };
+    if already_blocked {
+        return build_sync_payload(&managed);
+    }
+
+    let now = now_epoch_secs();
+    let question_opt = {
+        let db = managed.db.lock().expect("db lock");
+        build_review_question_from_db(
+            db.conn(),
+            &mode,
+            review_step,
+            forced_type,
+            manual_trigger,
+            now,
+        )
+    };
+    let Some(question) = question_opt else {
+        return build_sync_payload(&managed);
+    };
+
+    let auto_play_lemma = if question.auto_play_audio {
+        Some(question.lemma.clone())
+    } else {
+        None
+    };
+
+    clear_typing_focus_flag();
+    let (gen_token, stale_prev) = {
+        let mut rt = managed.runtime.lock().expect("runtime lock");
+        if manual_trigger && rt.temporarily_hidden {
+            rt.restore_from_hide(now);
+        }
+        rt.open_review_session(question)
+    };
+    if stale_prev.is_some() {
+        restore_typing_focus_on_main(app, stale_prev);
+    }
+
+    let payload = sync_windows_and_broadcast(app);
+    spawn_review_auto_hide_timer(app, gen_token, auto_hide_sec);
+
+    // Slight 260ms delay lets WebView2 render the audio card before speech begins
+    if let Some(lemma) = auto_play_lemma {
+        let app_audio = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+            let managed = app_audio.state::<ManagedAppState>();
+            let still_same = managed
+                .runtime
+                .lock()
+                .expect("runtime lock")
+                .review_generation
+                == gen_token;
+            if still_same {
+                let _ = managed.audio.play_async(lemma, Accent::Uk);
+            }
+        });
+    }
+
+    payload
+}
+
+/// Snoozes the currently open Review Overlay with ZERO FSRS penalty and restores focus if typing.
+pub fn trigger_snooze_review(app: &AppHandle) -> UiSyncPayload {
+    let managed = app.state::<ManagedAppState>();
+    let snooze_min = managed
+        .settings
+        .lock()
+        .expect("settings lock")
+        .snooze_minutes;
+    let prev_hwnd = {
+        let mut rt = managed.runtime.lock().expect("runtime lock");
+        if rt.review_feedback_pending {
+            // Answer already committed — let feedback animation finish cleanly
+            return build_sync_payload(&managed);
+        }
+        let prev = rt.close_review_session(false);
+        rt.review_tracker.snooze(snooze_min, now_epoch_secs());
+        prev
+    };
+    clear_typing_focus_flag();
+    if prev_hwnd.is_some() {
+        restore_typing_focus_on_main(app, prev_hwnd);
+    }
+    sync_windows_and_broadcast(app)
+}
+
+/// Replays pronunciation of the active Review card (`Alt+R` or Replay button).
+pub fn trigger_replay_review_audio(app: &AppHandle) {
+    let managed = app.state::<ManagedAppState>();
+    let lemma = managed
+        .runtime
+        .lock()
+        .expect("runtime lock")
+        .active_review_question
+        .as_ref()
+        .map(|q| q.lemma.clone());
+    if let Some(text) = lemma {
+        let _ = managed.audio.play_async(text, Accent::Uk);
+    }
+}
+
+/// Explicitly enters opt-in typing focus for Type 6 (`TypingRecall`), saving the user's prior HWND.
+pub fn trigger_enter_review_typing_focus(app: &AppHandle) {
+    let managed = app.state::<ManagedAppState>();
+    let can_type = {
+        let rt = managed.runtime.lock().expect("runtime lock");
+        rt.review_visible
+            && !rt.temporarily_hidden
+            && !rt.review_feedback_pending
+            && rt
+                .active_review_question
+                .as_ref()
+                .map(|q| q.question_type == QuestionType::TypingRecall)
+                .unwrap_or(false)
+    };
+    if !can_type {
+        return;
+    }
+
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // Re-check live state on main thread before taking focus!
+        let still_valid = {
+            let managed = app_for_main.state::<ManagedAppState>();
+            let rt = managed.runtime.lock().expect("runtime lock");
+            rt.review_visible && !rt.temporarily_hidden && !rt.review_feedback_pending
+        };
+        if !still_valid {
+            return;
+        }
+        sync_ephemeral_review_hotkeys(&app_for_main, None);
+        if let Some(win) = app_for_main.get_webview_window(REVIEW_WINDOW_LABEL) {
+            let prev = enter_opt_in_typing_focus(&win);
+            {
+                let managed = app_for_main.state::<ManagedAppState>();
+                let mut rt = managed.runtime.lock().expect("runtime lock");
+                if rt.typing_prev_hwnd.is_none() {
+                    rt.typing_prev_hwnd = prev;
+                }
+                rt.typing_focus_active = true;
+            }
+            let _ = sync_windows_and_broadcast(&app_for_main);
+            let _ = app_for_main.emit(
+                REVIEW_HOTKEY_ACTION_EVENT,
+                ReviewHotkeyActionPayload {
+                    action: "focus_typing".to_string(),
+                    index: None,
+                },
+            );
+        }
+    });
+}
+
+/// Exits opt-in typing focus via `Esc`, returns focus to the prior window, and re-arms auto-hide.
+pub fn trigger_exit_review_typing_focus(app: &AppHandle) {
+    let managed = app.state::<ManagedAppState>();
+    let auto_hide_sec = managed
+        .settings
+        .lock()
+        .expect("settings lock")
+        .review_auto_hide_sec;
+    let (prev_hwnd, new_gen, should_rearm) = {
+        let mut rt = managed.runtime.lock().expect("runtime lock");
+        rt.typing_focus_active = false;
+        let prev = rt.typing_prev_hwnd.take();
+        if rt.review_visible && !rt.review_feedback_pending {
+            rt.review_generation = rt.review_generation.wrapping_add(1);
+            (prev, rt.review_generation, true)
+        } else {
+            (prev, rt.review_generation, false)
+        }
+    };
+    restore_typing_focus_on_main(app, prev_hwnd);
+    let _ = sync_windows_and_broadcast(app);
+    if should_rearm {
+        spawn_review_auto_hide_timer(app, new_gen, auto_hide_sec);
+    }
+}
+
+/// Called by Win32 `WM_ACTIVATE(WA_INACTIVE)` when user clicks another app while typing:
+/// exits typing mode, re-enforces `WS_EX_NOACTIVATE`, re-arms auto-hide — NEVER steals focus back!
+pub fn handle_review_typing_blur(app: &AppHandle) {
+    let managed = app.state::<ManagedAppState>();
+    let auto_hide_sec = managed
+        .settings
+        .lock()
+        .expect("settings lock")
+        .review_auto_hide_sec;
+    let (was_typing, new_gen, should_rearm) = {
+        let mut rt = managed.runtime.lock().expect("runtime lock");
+        if !rt.typing_focus_active {
+            return;
+        }
+        rt.typing_focus_active = false;
+        rt.typing_prev_hwnd = None; // Do NOT steal focus back from the window user just clicked!
+        if rt.review_visible && !rt.review_feedback_pending {
+            rt.review_generation = rt.review_generation.wrapping_add(1);
+            (true, rt.review_generation, true)
+        } else {
+            (true, rt.review_generation, false)
+        }
+    };
+    if was_typing {
+        restore_typing_focus_on_main(app, None);
+        let _ = sync_windows_and_broadcast(app);
+        if should_rearm {
+            spawn_review_auto_hide_timer(app, new_gen, auto_hide_sec);
+        }
+    }
 }
 
 fn spawn_interactive_deadline(app: &AppHandle, gen_token: u64, timeout_sec: u32) {
@@ -439,7 +760,6 @@ pub fn refresh_interactive_deadline(app: &AppHandle) {
 }
 
 pub fn trigger_toggle_interactive(app: &AppHandle) -> UiSyncPayload {
-    // Strict lock order: read settings BEFORE locking runtime
     let (is_on, gen_token, timeout_sec) = {
         let managed = app.state::<ManagedAppState>();
         let timeout = managed
@@ -460,14 +780,24 @@ pub fn trigger_toggle_interactive(app: &AppHandle) -> UiSyncPayload {
 }
 
 pub fn trigger_temporary_hide(app: &AppHandle, minutes: Option<u32>) -> UiSyncPayload {
-    let (gen_token, duration_sec) = {
+    let (gen_token, duration_sec, prev_hwnd) = {
         let managed = app.state::<ManagedAppState>();
         let mut rt = managed.runtime.lock().expect("runtime lock");
+        let prev = if rt.typing_focus_active {
+            rt.typing_focus_active = false;
+            rt.typing_prev_hwnd.take()
+        } else {
+            None
+        };
         let dur = minutes.map(|m| (m as i64) * 60);
         let token = rt.start_temporary_hide(dur, now_epoch_secs());
-        (token, dur)
+        (token, dur, prev)
     };
 
+    clear_typing_focus_flag();
+    if prev_hwnd.is_some() {
+        restore_typing_focus_on_main(app, prev_hwnd);
+    }
     let payload = sync_windows_and_broadcast(app);
 
     if let Some(secs) = duration_sec {
@@ -791,7 +1121,6 @@ pub fn vocab_navigate(
             rt.step_history_forward_cached(now)
         };
         if !stepped_cached {
-            // Require >= 3 seconds dwell before counting manual skip as passive exposure
             advance_ambient_word_scheduled(&state, 3);
         }
     }
@@ -834,12 +1163,154 @@ pub fn vocab_mark_status(
 }
 
 #[tauri::command]
-pub fn dismiss_review_preview(app: AppHandle, state: State<'_, ManagedAppState>) -> UiSyncPayload {
-    {
+pub fn dismiss_review_preview(app: AppHandle) -> UiSyncPayload {
+    trigger_snooze_review(&app)
+}
+
+#[tauri::command]
+pub fn snooze_review(app: AppHandle) -> UiSyncPayload {
+    trigger_snooze_review(&app)
+}
+
+#[tauri::command]
+pub fn trigger_review_now(app: AppHandle, forced_type: Option<String>) -> UiSyncPayload {
+    let parsed = forced_type.as_deref().and_then(QuestionType::from_str_opt);
+    trigger_open_review(&app, parsed, true)
+}
+
+#[tauri::command]
+pub fn enter_review_typing_focus(app: AppHandle) {
+    trigger_enter_review_typing_focus(&app);
+}
+
+#[tauri::command]
+pub fn exit_review_typing_focus(app: AppHandle) {
+    trigger_exit_review_typing_focus(&app);
+}
+
+/// Immediately validates and commits the Active Recall result into FSRS-6 in Rust,
+/// cancels auto-dismiss + revokes ephemeral hotkeys + restores prior focus immediately,
+/// and holds the Review window open for `1.05s` so the user sees crisp visual feedback
+/// with ZERO risk of race-condition answer loss.
+#[tauri::command]
+pub fn submit_review_answer(
+    app: AppHandle,
+    state: State<'_, ManagedAppState>,
+    word_id: i64,
+    question_type: QuestionType,
+    is_correct: bool,
+    used_hint: bool,
+    response_ms: Option<u32>,
+    explicit_rating: Option<u8>,
+    typed_answer: Option<String>,
+) -> Result<ReviewSubmissionResult, String> {
+    // 1. Validate against active open session (prevents stale/duplicate commits!)
+    let (active_question, feedback_gen, prev_hwnd) = {
         let mut rt = state.runtime.lock().expect("runtime lock");
-        rt.review_visible = false;
+        if !rt.review_visible || rt.review_feedback_pending {
+            return Ok(ReviewSubmissionResult {
+                accepted: false,
+                is_correct: false,
+                rating: 0,
+                feedback_message: String::new(),
+            });
+        }
+        let Some(active) = rt.active_review_question.clone() else {
+            return Ok(ReviewSubmissionResult {
+                accepted: false,
+                is_correct: false,
+                rating: 0,
+                feedback_message: String::new(),
+            });
+        };
+        if active.word_id != word_id || active.question_type != question_type {
+            return Ok(ReviewSubmissionResult {
+                accepted: false,
+                is_correct: false,
+                rating: 0,
+                feedback_message: String::new(),
+            });
+        }
+        let (fgen, prev) = rt.begin_review_feedback_hold();
+        (active, fgen, prev)
+    };
+
+    // 2. Immediately restore user's foreground window if they were typing
+    clear_typing_focus_flag();
+    if prev_hwnd.is_some() {
+        restore_typing_focus_on_main(&app, prev_hwnd);
     }
-    sync_windows_and_broadcast(&app)
+
+    // 3. Authoritative server-side grading for TypingRecall
+    let verified_correct = match question_type {
+        QuestionType::TypingRecall => {
+            let expected = active_question
+                .expected_answer
+                .as_deref()
+                .unwrap_or(&active_question.lemma);
+            typed_answer
+                .as_deref()
+                .map(|t| grade_typing_answer(t, expected))
+                .unwrap_or(false)
+        }
+        QuestionType::SelfRecall => explicit_rating.unwrap_or(if is_correct { 3 } else { 1 }) >= 2,
+        _ => is_correct,
+    };
+
+    let now = now_epoch_secs();
+    let latency = response_ms.unwrap_or(3500).clamp(200, 60_000);
+    let rating = match (question_type, explicit_rating) {
+        (QuestionType::SelfRecall, Some(1)) => FsrsRating::Again,
+        (QuestionType::SelfRecall, Some(2)) => FsrsRating::Hard,
+        (QuestionType::SelfRecall, Some(3)) => FsrsRating::Good,
+        (QuestionType::SelfRecall, Some(4)) => FsrsRating::Easy,
+        _ => infer_implicit_rating(verified_correct, used_hint, latency, question_type.tier()),
+    };
+
+    {
+        let db = state.db.lock().expect("db lock");
+        record_active_review(
+            db.conn(),
+            word_id,
+            question_type.as_str(),
+            "review_overlay",
+            rating,
+            latency as i64,
+            used_hint,
+            now,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    let expected_disp = active_question
+        .expected_answer
+        .as_deref()
+        .unwrap_or(&active_question.lemma);
+    let feedback_message = match (question_type, rating) {
+        (QuestionType::TypingRecall, FsrsRating::Again) => {
+            format!("Đáp án đúng: {expected_disp}")
+        }
+        (QuestionType::TypingRecall, _) => format!("Chính xác: {expected_disp}"),
+        (QuestionType::SelfRecall, FsrsRating::Again) => "Chưa nhớ · Ôn lại sau 5 phút".to_string(),
+        (QuestionType::SelfRecall, FsrsRating::Hard) => "Nhớ mang máng · Ôn sớm (30p)".to_string(),
+        (QuestionType::SelfRecall, FsrsRating::Easy) => "Quá dễ · Tăng giãn cách dài".to_string(),
+        (QuestionType::SelfRecall, FsrsRating::Good) => "Đã nhớ · Đã cập nhật FSRS".to_string(),
+        (_, FsrsRating::Again) => "Chưa nhớ · Sẽ ôn lại sau 5 phút".to_string(),
+        (_, FsrsRating::Hard) if used_hint => "Đúng (có gợi ý) · Đã lưu FSRS".to_string(),
+        (_, FsrsRating::Hard) => "Đúng (nhớ chậm) · Ôn sớm hơn".to_string(),
+        _ => "Chính xác · Đã lưu FSRS".to_string(),
+    };
+
+    // Unregister ephemeral hotkeys immediately and broadcast updated daily progress while holding card 1.05s
+    let _ = sync_windows_and_broadcast(&app);
+    spawn_review_feedback_close_timer(&app, feedback_gen);
+
+    Ok(ReviewSubmissionResult {
+        accepted: true,
+        is_correct: verified_correct,
+        rating: rating as u8,
+        feedback_message,
+    })
 }
 
 #[tauri::command]
@@ -849,31 +1320,18 @@ pub fn submit_review_preview_answer(
     word_id: i64,
     is_correct: bool,
     response_ms: Option<u32>,
-) -> Result<UiSyncPayload, String> {
-    let now = now_epoch_secs();
-    let latency = response_ms.unwrap_or(3500).clamp(200, 60_000);
-    // Tier 0 (EN->VI MCQ) caps speed at Good; slow responses (>6.5s) rate Hard; wrong rates Again
-    let rating = infer_implicit_rating(is_correct, false, latency, 0);
-    {
-        let db = state.db.lock().expect("db lock");
-        record_active_review(
-            db.conn(),
-            word_id,
-            "en_to_vi",
-            "review_overlay",
-            rating,
-            latency as i64,
-            false,
-            now,
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    {
-        let mut rt = state.runtime.lock().expect("runtime lock");
-        rt.review_visible = false;
-        rt.review_word_index = rt.review_word_index.wrapping_add(1);
-    }
-    Ok(sync_windows_and_broadcast(&app))
+) -> Result<ReviewSubmissionResult, String> {
+    submit_review_answer(
+        app,
+        state,
+        word_id,
+        QuestionType::EnToVi,
+        is_correct,
+        false,
+        response_ms,
+        None,
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -919,13 +1377,21 @@ mod tests {
     }
 
     #[test]
-    fn test_review_preview_distributes_correct_option_across_slots() {
+    fn test_review_question_distributes_correct_option_across_slots() {
         let managed = test_managed_state();
         let db = managed.db.lock().unwrap();
         let mode = LearningModeConfig::default();
         let mut seen_correct_slots = std::collections::HashSet::new();
         for step in 0..6 {
-            let preview = build_review_preview_from_db(db.conn(), &mode, step, 1_765_000_000);
+            let preview = build_review_question_from_db(
+                db.conn(),
+                &mode,
+                step,
+                Some(QuestionType::EnToVi),
+                true,
+                1_765_000_000,
+            )
+            .expect("review question");
             assert_eq!(preview.options.len(), 3);
             let correct_opt = preview
                 .options
@@ -935,5 +1401,28 @@ mod tests {
             seen_correct_slots.insert(correct_opt.index);
         }
         assert!(seen_correct_slots.len() >= 2);
+    }
+
+    #[test]
+    fn test_feedback_hold_cancels_auto_dismiss_race_and_closes_cleanly() {
+        let mut rt = OverlayRuntimeState::new();
+        let q = idle_review_placeholder();
+        let (open_gen, _) = rt.open_review_session(q);
+        assert!(rt.review_visible);
+
+        // User answers at t=24.3s -> enters feedback hold
+        let (fb_gen, _) = rt.begin_review_feedback_hold();
+        assert!(rt.review_feedback_pending);
+        assert_ne!(fb_gen, open_gen);
+
+        // At t=25.0s, stale auto-dismiss MUST NOT cancel feedback or close early!
+        let (dismissed, _) = rt.auto_dismiss_review_if_current(open_gen);
+        assert!(!dismissed);
+        assert!(rt.review_visible);
+
+        // At t=25.35s, feedback timer closes and advances step cleanly!
+        assert!(rt.finish_review_feedback_if_current(fb_gen));
+        assert!(!rt.review_visible);
+        assert!(!rt.review_feedback_pending);
     }
 }

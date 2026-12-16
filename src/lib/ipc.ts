@@ -6,12 +6,16 @@ import type {
   AudioPlayResponse,
   FrameTheme,
   LearningModeConfig,
+  QuestionType,
+  ReviewHotkeyActionPayload,
+  ReviewSubmissionResult,
   UiSyncPayload,
   VocabDisplayMode,
   VocabPackDto,
 } from './types';
 
 export const STATE_SYNC_EVENT = 'ieltsflow://state-sync';
+export const REVIEW_HOTKEY_ACTION_EVENT = 'ieltsflow://review-hotkey-action';
 
 export async function getBootstrapState(): Promise<UiSyncPayload> {
   return invoke<UiSyncPayload>('get_bootstrap_state');
@@ -21,6 +25,14 @@ export async function subscribeStateSync(
   handler: (payload: UiSyncPayload) => void,
 ): Promise<UnlistenFn> {
   return listen<UiSyncPayload>(STATE_SYNC_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeReviewHotkeyAction(
+  handler: (payload: ReviewHotkeyActionPayload) => void,
+): Promise<UnlistenFn> {
+  return listen<ReviewHotkeyActionPayload>(REVIEW_HOTKEY_ACTION_EVENT, (event) => {
     handler(event.payload);
   });
 }
@@ -126,12 +138,44 @@ export async function dismissReviewPreview(): Promise<UiSyncPayload> {
   return invoke<UiSyncPayload>('dismiss_review_preview');
 }
 
+export async function snoozeReview(): Promise<UiSyncPayload> {
+  return invoke<UiSyncPayload>('snooze_review');
+}
+
+export async function enterReviewTypingFocus(): Promise<void> {
+  return invoke<void>('enter_review_typing_focus');
+}
+
+export async function exitReviewTypingFocus(): Promise<void> {
+  return invoke<void>('exit_review_typing_focus');
+}
+
+export async function submitReviewAnswer(params: {
+  wordId: number;
+  questionType: QuestionType;
+  isCorrect: boolean;
+  usedHint: boolean;
+  responseMs: number;
+  explicitRating?: number;
+  typedAnswer?: string;
+}): Promise<ReviewSubmissionResult> {
+  return invoke<ReviewSubmissionResult>('submit_review_answer', {
+    wordId: params.wordId,
+    questionType: params.questionType,
+    isCorrect: params.isCorrect,
+    usedHint: params.usedHint,
+    responseMs: params.responseMs,
+    explicitRating: params.explicitRating ?? null,
+    typedAnswer: params.typedAnswer ?? null,
+  });
+}
+
 export async function submitReviewPreviewAnswer(
   wordId: number,
   isCorrect: boolean,
   responseMs?: number,
-): Promise<UiSyncPayload> {
-  return invoke<UiSyncPayload>('submit_review_preview_answer', {
+): Promise<ReviewSubmissionResult> {
+  return invoke<ReviewSubmissionResult>('submit_review_preview_answer', {
     wordId,
     isCorrect,
     responseMs: responseMs ?? null,

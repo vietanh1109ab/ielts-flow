@@ -5,12 +5,13 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::commands::{
     now_epoch_secs, persist_current_settings, refresh_word_for_active_mode,
-    sync_windows_and_broadcast, trigger_temporary_hide, trigger_toggle_interactive,
-    trigger_toggle_quick_hide, ManagedAppState,
+    sync_windows_and_broadcast, trigger_open_review, trigger_snooze_review, trigger_temporary_hide,
+    trigger_toggle_interactive, trigger_toggle_quick_hide, ManagedAppState,
 };
 use crate::db::pack_repo::sync_builtin_stage_packs;
 use crate::hotkeys::HotkeyRegistrationReport;
 use crate::learning::modes::{ContentFocusMode, StudyIntensity};
+use crate::learning::question_engine::QuestionType;
 use crate::overlay::config::{AppSettings, FrameTheme, VocabDisplayMode};
 
 pub fn setup_system_tray(
@@ -33,9 +34,22 @@ pub fn setup_system_tray(
     let preview_review = MenuItem::with_id(
         app,
         "toggle_review",
-        "Xem thử / Bật Review Overlay",
+        "Kiểm tra ngay (Active Recall)",
         true,
         None::<&str>,
+    )?;
+    let rev_q1 = MenuItem::with_id(app, "rev_q_en_to_vi", "1 · Tiếng Anh → Tiếng Việt", true, None::<&str>)?;
+    let rev_q2 = MenuItem::with_id(app, "rev_q_vi_to_en", "2 · Tiếng Việt → Tiếng Anh", true, None::<&str>)?;
+    let rev_q3 = MenuItem::with_id(app, "rev_q_sentence_cloze", "3 · Điền từ vào câu (Cloze)", true, None::<&str>)?;
+    let rev_q4 = MenuItem::with_id(app, "rev_q_collocation_match", "4 · Chọn Collocation IELTS", true, None::<&str>)?;
+    let rev_q5 = MenuItem::with_id(app, "rev_q_audio_recognition", "5 · Nghe phát âm nhận diện từ", true, None::<&str>)?;
+    let rev_q6 = MenuItem::with_id(app, "rev_q_typing_recall", "6 · Gõ lại từ (Opt-in Alt+T)", true, None::<&str>)?;
+    let rev_q7 = MenuItem::with_id(app, "rev_q_self_recall", "7 · Tự nhớ & Lật đáp án", true, None::<&str>)?;
+    let review_types_submenu = Submenu::with_items(
+        app,
+        "Thử 7 dạng câu hỏi Review",
+        true,
+        &[&rev_q1, &rev_q2, &rev_q3, &rev_q4, &rev_q5, &rev_q6, &rev_q7],
     )?;
     let toggle_interactive =
         MenuItem::with_id(app, "toggle_interactive", interactive_label, true, None::<&str>)?;
@@ -273,6 +287,7 @@ pub fn setup_system_tray(
         &[
             &toggle_vocab,
             &preview_review,
+            &review_types_submenu,
             &toggle_interactive,
             &hide_submenu,
             &sep,
@@ -328,15 +343,34 @@ fn handle_tray_action(app: &AppHandle, id: &str) {
             let _ = sync_windows_and_broadcast(app);
         }
         "toggle_review" => {
-            {
-                let mut rt = managed.runtime.lock().expect("runtime lock");
-                let next_visible = !rt.review_visible;
-                rt.review_visible = next_visible;
-                if next_visible && rt.temporarily_hidden {
-                    rt.restore_from_hide(now_epoch_secs());
-                }
+            let currently_open = managed
+                .runtime
+                .lock()
+                .expect("runtime lock")
+                .review_visible;
+            if currently_open {
+                let _ = trigger_snooze_review(app);
+            } else {
+                let _ = trigger_open_review(app, None, true);
             }
-            let _ = sync_windows_and_broadcast(app);
+        }
+        "rev_q_en_to_vi"
+        | "rev_q_vi_to_en"
+        | "rev_q_sentence_cloze"
+        | "rev_q_collocation_match"
+        | "rev_q_audio_recognition"
+        | "rev_q_typing_recall"
+        | "rev_q_self_recall" => {
+            let qt = match id {
+                "rev_q_en_to_vi" => QuestionType::EnToVi,
+                "rev_q_vi_to_en" => QuestionType::ViToEn,
+                "rev_q_sentence_cloze" => QuestionType::SentenceCloze,
+                "rev_q_collocation_match" => QuestionType::CollocationMatch,
+                "rev_q_audio_recognition" => QuestionType::AudioRecognition,
+                "rev_q_typing_recall" => QuestionType::TypingRecall,
+                _ => QuestionType::SelfRecall,
+            };
+            let _ = trigger_open_review(app, Some(qt), true);
         }
         "toggle_interactive" => {
             let _ = trigger_toggle_interactive(app);

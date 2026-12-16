@@ -1,3 +1,5 @@
+use crate::learning::question_engine::ReviewQuestionDto;
+use crate::learning::review_scheduler::ReviewTriggerTracker;
 use crate::overlay::config::AppSettings;
 
 #[derive(Debug, Default, Clone)]
@@ -16,7 +18,13 @@ pub struct OverlayRuntimeState {
     pub daily_progress_count: usize,
     pub daily_progress_target: usize,
     pub review_visible: bool,
+    pub review_generation: u64,
+    pub review_feedback_pending: bool,
     pub review_word_index: usize,
+    pub active_review_question: Option<ReviewQuestionDto>,
+    pub typing_focus_active: bool,
+    pub typing_prev_hwnd: Option<isize>,
+    pub review_tracker: ReviewTriggerTracker,
     pub hotkey_warnings: Vec<String>,
 }
 
@@ -156,6 +164,61 @@ impl OverlayRuntimeState {
         let len = self.word_history.len();
         let start = len.saturating_sub(max_count);
         self.word_history[start..].to_vec()
+    }
+
+    pub fn open_review_session(&mut self, question: ReviewQuestionDto) -> (u64, Option<isize>) {
+        self.review_visible = true;
+        self.review_feedback_pending = false;
+        self.active_review_question = Some(question);
+        self.typing_focus_active = false;
+        let stale_prev = self.typing_prev_hwnd.take();
+        self.review_generation = self.review_generation.wrapping_add(1);
+        self.review_tracker.on_review_shown_or_finished();
+        (self.review_generation, stale_prev)
+    }
+
+    pub fn close_review_session(&mut self, advance_step: bool) -> Option<isize> {
+        self.review_visible = false;
+        self.review_feedback_pending = false;
+        self.active_review_question = None;
+        self.typing_focus_active = false;
+        self.review_generation = self.review_generation.wrapping_add(1);
+        if advance_step {
+            self.review_word_index = self.review_word_index.wrapping_add(1);
+        }
+        self.typing_prev_hwnd.take()
+    }
+
+    pub fn begin_review_feedback_hold(&mut self) -> (u64, Option<isize>) {
+        self.review_feedback_pending = true;
+        self.typing_focus_active = false;
+        self.review_generation = self.review_generation.wrapping_add(1);
+        self.review_tracker.on_review_shown_or_finished();
+        (self.review_generation, self.typing_prev_hwnd.take())
+    }
+
+    pub fn finish_review_feedback_if_current(&mut self, gen_token: u64) -> bool {
+        if self.review_visible && self.review_feedback_pending && self.review_generation == gen_token
+        {
+            let _ = self.close_review_session(true);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn auto_dismiss_review_if_current(&mut self, gen_token: u64) -> (bool, Option<isize>) {
+        // Never auto-dismiss while actively typing or while displaying post-commit feedback!
+        if self.review_visible
+            && !self.typing_focus_active
+            && !self.review_feedback_pending
+            && self.review_generation == gen_token
+        {
+            let prev = self.close_review_session(false);
+            (true, prev)
+        } else {
+            (false, None)
+        }
     }
 }
 

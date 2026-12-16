@@ -248,7 +248,13 @@ pub fn record_active_review(
     };
     let is_production_q = matches!(
         question_type,
-        "vi_to_en" | "cloze" | "collocation" | "typing"
+        "vi_to_en"
+            | "cloze"
+            | "collocation"
+            | "typing"
+            | "sentence_cloze"
+            | "collocation_match"
+            | "typing_recall"
     );
 
     let delta = match effective_rating {
@@ -441,6 +447,59 @@ pub fn mark_needs_learning(
 pub fn total_word_count(conn: &Connection) -> Result<usize, DbError> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM words", [], |r| r.get(0))?;
     Ok(count.max(0) as usize)
+}
+
+/// Persists active non-idle computer seconds into `daily_metrics.active_study_seconds`.
+pub fn add_daily_active_computer_secs(
+    conn: &Connection,
+    secs_delta: i64,
+    now_epoch: i64,
+) -> Result<(), DbError> {
+    if secs_delta <= 0 {
+        return Ok(());
+    }
+    let ymd = epoch_to_ymd(now_epoch);
+    conn.execute(
+        "INSERT INTO daily_metrics (date_ymd, active_study_seconds)
+         VALUES (?1, ?2)
+         ON CONFLICT(date_ymd) DO UPDATE SET
+           active_study_seconds = active_study_seconds + excluded.active_study_seconds",
+        params![ymd, secs_delta],
+    )?;
+    Ok(())
+}
+
+/// Returns true if the active Mode & enabled Packs contain at least one genuinely due
+/// active-recall item (or an unlocked `learning` item ready for its first check).
+/// Strictly respects FSRS `due_at_epoch` and NEVER quizzes un-primed `priming` words.
+pub fn has_review_candidate(
+    conn: &Connection,
+    mode: &LearningModeConfig,
+    now_epoch: i64,
+) -> Result<bool, DbError> {
+    let eligible = query_eligible_word_ids(conn, mode)?;
+    if eligible.is_empty() {
+        return Ok(false);
+    }
+    let eligible_set: std::collections::HashSet<i64> =
+        eligible.iter().map(|(id, _)| *id).collect();
+    let mut stmt = conn.prepare(
+        "SELECT word_id FROM user_word_state
+         WHERE is_ignored = 0
+           AND (
+             (status IN ('fast_track_verify', 'relearning', 'learning', 'reviewing')
+              AND due_at_epoch > 0 AND due_at_epoch <= ?1)
+             OR (status = 'learning' AND due_at_epoch = 0)
+           )",
+    )?;
+    let mut rows = stmt.query([now_epoch])?;
+    while let Some(row) = rows.next()? {
+        let wid: i64 = row.get(0)?;
+        if eligible_set.contains(&wid) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Picks the next best review target word and 2 same-category distractors for Review Overlay,
@@ -968,5 +1027,34 @@ mod tests {
             .expect("gated exposure");
         assert_eq!(out.new_status, "unseen");
         assert_eq!(out.exposure_count, 0);
+    }
+
+    #[test]
+    fn test_daily_active_study_seconds_and_due_gate_for_review_candidates() {
+        let conn = Connection::open_in_memory().expect("mem db");
+        run_migrations(&conn).expect("migrations");
+        let now = 1_765_000_000;
+
+        // Regression test for Critical #1: column name MUST match daily_metrics.active_study_seconds
+        add_daily_active_computer_secs(&conn, 60, now).expect("add 60s");
+        add_daily_active_computer_secs(&conn, 45, now).expect("add 45s");
+        let total_secs: i64 = conn
+            .query_row(
+                "SELECT active_study_seconds FROM daily_metrics WHERE date_ymd = ?1",
+                [epoch_to_ymd(now)],
+                |r| r.get(0),
+            )
+            .expect("read active_study_seconds");
+        assert_eq!(total_secs, 105);
+
+        // Regression test for Important #8: future-due relearning/priming MUST NOT trigger early!
+        conn.execute(
+            "UPDATE user_word_state SET status = 'relearning', due_at_epoch = ?1",
+            [now + 300],
+        )
+        .expect("push all to +5m");
+        let mode = LearningModeConfig::default();
+        assert!(!has_review_candidate(&conn, &mode, now).expect("check before due"));
+        assert!(has_review_candidate(&conn, &mode, now + 300).expect("check at due"));
     }
 }

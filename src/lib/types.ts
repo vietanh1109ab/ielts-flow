@@ -32,6 +32,27 @@ export type ContentFocusMode =
 
 export type Accent = 'uk' | 'us';
 
+export type QuestionType =
+  | 'en_to_vi'
+  | 'vi_to_en'
+  | 'sentence_cloze'
+  | 'collocation_match'
+  | 'audio_recognition'
+  | 'typing_recall'
+  | 'self_recall';
+
+export interface ReviewHotkeyActionPayload {
+  action: 'pick_option' | 'flip_or_hint' | 'focus_typing';
+  index: number | null;
+}
+
+export interface ReviewSubmissionResult {
+  accepted: boolean;
+  isCorrect: boolean;
+  rating: number;
+  feedbackMessage: string;
+}
+
 export interface LearningModeConfig {
   intensity: StudyIntensity;
   contentFocus: ContentFocusMode;
@@ -60,6 +81,10 @@ export interface AppSettings {
   interactiveTimeoutSec: number;
   hotkeyInteractive: string;
   hotkeyQuickHide: string;
+  reviewIntervalMin: number | null;
+  reviewAutoHideSec: number;
+  idleThresholdSec: number;
+  snoozeMinutes: number;
   learningMode: LearningModeConfig;
   vocabOverlay: OverlayPlacement;
   reviewOverlay: OverlayPlacement;
@@ -124,22 +149,36 @@ export interface ReviewOptionDto {
   isCorrect: boolean;
 }
 
-export interface ReviewPreviewDto {
+export interface ReviewQuestionDto {
   wordId: number;
-  prompt: string;
+  questionType: QuestionType;
+  questionTier: number;
   questionTypeLabel: string;
+  prompt: string;
+  promptSub: string | null;
   options: ReviewOptionDto[];
   exampleEn: string;
+  lemma: string;
+  pos: string;
+  itemType: string;
+  ipaUk: string;
+  meaningVi: string;
+  collocation: string;
+  hintText: string | null;
+  maskedHint: string | null;
+  expectedAnswer: string | null;
+  autoPlayAudio: boolean;
 }
 
 export interface UiSyncPayload {
   settings: AppSettings;
   interactiveMode: boolean;
   temporarilyHidden: boolean;
+  typingFocusActive: boolean;
   currentWord: WordCardDto;
   dailyProgressCount: number;
   dailyProgressTarget: number;
-  reviewPreview: ReviewPreviewDto;
+  reviewPreview: ReviewQuestionDto;
   learningSummary: LearningSummaryDto;
   hotkeyWarnings: string[];
 }
