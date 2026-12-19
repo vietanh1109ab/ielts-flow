@@ -46,6 +46,12 @@ import {
 } from '../../lib/ipc';
 import { FrameChrome } from './FrameChrome';
 import {
+  ClickablePhraseText,
+  isMultiWordPhrase,
+  usePhraseWordLookup,
+  WordTokenInspector,
+} from './PhraseWordLookup';
+import {
   isStudioArtworkTheme,
   THEME_CATALOG,
   THEME_MAP,
@@ -115,6 +121,9 @@ export const VocabOverlayApp: React.FC = () => {
 
   const isQuizActive = Boolean(
     state?.reviewActive && state.reviewPreview && state.reviewPreview.wordId > 0,
+  );
+  const phraseLookup = usePhraseWordLookup(
+    `${state?.currentWord.id ?? 0}:${isQuizActive ? 'quiz' : 'vocab'}`,
   );
   const activeQuestion: ReviewQuestionDto | undefined = isQuizActive
     ? state?.reviewPreview
@@ -1003,24 +1012,51 @@ export const VocabOverlayApp: React.FC = () => {
                 </div>
               </div>
 
-              {/* Row 2: Hero Headword & Oxford IPA */}
-              <div>
-                <h1
-                  className={`font-bold tracking-[-0.025em] leading-[1.15] text-white break-words ${
-                    currentWord.lemma.length > 26
-                      ? 'text-[23px]'
-                      : currentWord.lemma.length > 16
-                        ? 'text-[27px]'
-                        : 'text-[32px]'
-                  }`}
-                >
-                  {currentWord.lemma}
-                </h1>
-                {currentWord.ipaUk && (
-                  <div className={`font-ipa text-[15.5px] tracking-[0.01em] mt-1 ${textIpa}`}>
-                    {currentWord.ipaUk}
+              {/* Row 2: Hero Headword & Oxford IPA (multi-word phrases support click-to-lookup per word!) */}
+              <div className="flex flex-col gap-2">
+                <div>
+                  <h1
+                    className={`font-bold tracking-[-0.025em] leading-[1.18] text-white break-words ${
+                      currentWord.lemma.length > 26
+                        ? 'text-[23px]'
+                        : currentWord.lemma.length > 16
+                          ? 'text-[27px]'
+                          : 'text-[32px]'
+                    }`}
+                  >
+                    <ClickablePhraseText
+                      text={currentWord.lemma}
+                      selectedToken={phraseLookup.selectedToken}
+                      onSelectToken={phraseLookup.selectToken}
+                      enabled={currentWord.id > 0}
+                    />
+                  </h1>
+                  <div className="flex items-center justify-between gap-2 flex-wrap mt-1">
+                    {currentWord.ipaUk ? (
+                      <div className={`font-ipa text-[15.5px] tracking-[0.01em] ${textIpa}`}>
+                        {currentWord.ipaUk}
+                      </div>
+                    ) : (
+                      <span />
+                    )}
+                    {isMultiWordPhrase(currentWord.lemma) && (
+                      <span className="text-[10.5px] text-slate-400/90">
+                        Bấm từng từ để xem nghĩa
+                      </span>
+                    )}
                   </div>
-                )}
+                </div>
+
+                <WordTokenInspector
+                  token={phraseLookup.selectedToken}
+                  loading={phraseLookup.loading}
+                  entry={phraseLookup.entry}
+                  adding={phraseLookup.adding}
+                  addedToDeck={phraseLookup.addedToDeck}
+                  onPlayAudio={(w) => void playWordAudio(w, settings.autoSpeakAccent)}
+                  onAddToDeck={() => void phraseLookup.addSelectedToDeck()}
+                  onClose={phraseLookup.clear}
+                />
               </div>
 
               {/* Row 3: Crystal-clear Vietnamese Meaning */}
@@ -1049,13 +1085,22 @@ export const VocabOverlayApp: React.FC = () => {
                     </div>
                   )}
                   {currentWord.collocation && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="inline-flex items-center gap-1.5 text-[11.5px] px-2.5 py-0.5 rounded-full bg-white/[0.08] text-slate-200">
                         <Sparkles
                           className="w-3 h-3 shrink-0"
                           style={{ color: themeMeta.accentHex }}
                         />
-                        <span>Collocation: {currentWord.collocation}</span>
+                        <span>
+                          Collocation:{' '}
+                          <ClickablePhraseText
+                            text={currentWord.collocation}
+                            selectedToken={phraseLookup.selectedToken}
+                            onSelectToken={phraseLookup.selectToken}
+                            enabled={currentWord.id > 0}
+                            allowSingleWord={true}
+                          />
+                        </span>
                       </span>
                     </div>
                   )}
@@ -1510,9 +1555,19 @@ export const VocabOverlayApp: React.FC = () => {
                       ? 'text-[15px]'
                       : 'text-[17.5px]'
               }`}
-              title={currentWord.lemma}
+              title={
+                showDirectControls && isMultiWordPhrase(currentWord.lemma)
+                  ? `${currentWord.lemma} — Bấm từng từ để xem nghĩa`
+                  : currentWord.lemma
+              }
             >
-              {currentWord.lemma}
+              <ClickablePhraseText
+                text={currentWord.lemma}
+                selectedToken={phraseLookup.selectedToken}
+                onSelectToken={phraseLookup.selectToken}
+                enabled={showDirectControls && currentWord.id > 0}
+                isLight={isLight}
+              />
             </h1>
             {mode !== 'micro' && (
               <span
@@ -1601,6 +1656,22 @@ export const VocabOverlayApp: React.FC = () => {
               </span>
             )}
           </div>
+        )}
+
+        {/* Row 2b: Compact Inline Phrase-Word Inspector (when a word in a phrase is clicked) */}
+        {phraseLookup.selectedToken && (
+          <WordTokenInspector
+            token={phraseLookup.selectedToken}
+            loading={phraseLookup.loading}
+            entry={phraseLookup.entry}
+            adding={phraseLookup.adding}
+            addedToDeck={phraseLookup.addedToDeck}
+            onPlayAudio={(w) => void playWordAudio(w, settings.autoSpeakAccent)}
+            onAddToDeck={() => void phraseLookup.addSelectedToDeck()}
+            onClose={phraseLookup.clear}
+            compact={true}
+            isLight={isLight}
+          />
         )}
 
         {/* Row 3: Concise Vietnamese Meaning */}

@@ -17,6 +17,7 @@
   - **4 Chibi Studio minh họa sắc nét:** *Cáo Tuyết 9 Đuôi Studio*, *Shiba Cafe Học Giả*, *Mèo Sao Đêm Cozy*, *Cú Học Giả Midnight*
   - **8 Nghệ thuật & Lo-Fi:** *Kyoto Hoa Anh Đào*, *Lo-Fi Đêm Mưa Tokyo*, *Cực Quang Bắc Cực*, *Neo-Tokyo Cyber Deck*, *Zen Matcha Trúc Xanh*, *Thư Viện Oxford Cổ Điển*, *Mây Hoàng Hôn Ghibli*, *Đại Dương Phát Quang*
   - **8 Tối giản & Vector cổ điển:** *Obsidian Glass*, *Đám Mây & Trăng Khuyết*, *Chamfered HUD*, *Dynamic Capsule*, *Ribbon Bookmark*, *Cáo/Cú/Mèo Vector*
+- **Click vào từng từ đơn trong cụm từ để xem nghĩa tức thời (100% Offline):** Khi hiển thị cụm từ nhiều chữ (như `raise public awareness`, `play a crucial role`, `cut down on`, hoặc trong thẻ `Collocation`), bấm trực tiếp vào bất kỳ từ đơn nào để xem ngay nghĩa tiếng Việt, loại từ, IPA chuẩn Oxford, bấm `🔊` nghe phát âm từ đơn đó hoặc `＋ Học từ này` để đưa riêng từ đơn vào lịch FSRS — hoàn toàn không cướp focus gõ phím.
 - **Chế độ Widget nhỏ gọn** vẫn hỗ trợ đầy đủ `Micro / Compact / Full`, viền trong suốt 100%, `Alt+1` kéo thả/đổi cỡ và `Alt+2` ẩn/hiện nhanh.
 - Tự luân phiên thông minh theo tỉ lệ **45% từ đến hạn · 35% từ đang học · 20% từ mới** (chống bão hòa backlog, tôn trọng cooldown 15 phút, tự dừng khi máy idle hoặc Smart Hide).
 
@@ -75,7 +76,7 @@
 ## Cài đặt & Sử dụng trên Windows 11
 
 ### Cách 1: Dùng bộ cài đặt Windows (Khuyên dùng)
-1. Chạy tệp cài đặt `IELTS Flow_1.2.2_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
+1. Chạy tệp cài đặt `IELTS Flow_1.2.3_x64-setup.exe` (tạo tại `src-tauri/target/release/bundle/nsis/`).
 2. Cài đặt theo chế độ người dùng hiện tại (*Current User* — không yêu cầu quyền Administrator).
 3. Mở **IELTS Flow** từ Start Menu; biểu tượng nằm trên **System Tray** (khay hệ thống góc dưới phải).
 

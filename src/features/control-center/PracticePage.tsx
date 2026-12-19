@@ -20,6 +20,11 @@ import {
   playWordAudio,
   submitPracticeAnswer,
 } from '../../lib/ipc';
+import {
+  ClickablePhraseText,
+  usePhraseWordLookup,
+  WordTokenInspector,
+} from '../overlays/PhraseWordLookup';
 
 const TOPICS = [
   'Education',
@@ -71,6 +76,9 @@ export const PracticePage: React.FC = () => {
 
   const shownAtRef = useRef<number>(Date.now());
   const typingRef = useRef<HTMLInputElement | null>(null);
+  const phraseLookup = usePhraseWordLookup(
+    `${question?.wordId ?? 0}:${step}`,
+  );
 
   const loadQuestion = useCallback(
     async (nextStep: number) => {
@@ -486,11 +494,29 @@ export const PracticePage: React.FC = () => {
                 <div className="flex flex-col gap-3">
                   <div className="p-4 rounded-xl bg-white/[0.04] border border-white/[0.09]">
                     <div className="text-base font-semibold text-white">
-                      {question.lemma}{' '}
+                      <ClickablePhraseText
+                        text={question.lemma}
+                        selectedToken={phraseLookup.selectedToken}
+                        onSelectToken={phraseLookup.selectToken}
+                      />{' '}
                       <span className="text-xs font-normal text-sky-300 ml-1">
                         {question.ipaUk}
                       </span>
                     </div>
+                    {phraseLookup.selectedToken && !result && (
+                      <div className="mt-2">
+                        <WordTokenInspector
+                          token={phraseLookup.selectedToken}
+                          loading={phraseLookup.loading}
+                          entry={phraseLookup.entry}
+                          adding={phraseLookup.adding}
+                          addedToDeck={phraseLookup.addedToDeck}
+                          onPlayAudio={(w) => void playWordAudio(w, 'uk')}
+                          onAddToDeck={() => void phraseLookup.addSelectedToDeck()}
+                          onClose={phraseLookup.clear}
+                        />
+                      </div>
+                    )}
                     <div className="text-[14px] text-emerald-200 mt-1">
                       {question.meaningVi}
                     </div>
@@ -603,7 +629,13 @@ export const PracticePage: React.FC = () => {
                 </div>
 
                 <div className="text-[12.5px] text-slate-200 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-semibold text-white">{question.lemma}</span>
+                  <span className="font-semibold text-white">
+                    <ClickablePhraseText
+                      text={question.lemma}
+                      selectedToken={phraseLookup.selectedToken}
+                      onSelectToken={phraseLookup.selectToken}
+                    />
+                  </span>
                   {question.ipaUk && <span className="text-sky-300 font-mono text-[11.5px]">{question.ipaUk}</span>}
                   <span className="text-slate-300">— {question.meaningVi}</span>
                   <button
@@ -622,6 +654,19 @@ export const PracticePage: React.FC = () => {
                   </button>
                 </div>
 
+                {phraseLookup.selectedToken && (
+                  <WordTokenInspector
+                    token={phraseLookup.selectedToken}
+                    loading={phraseLookup.loading}
+                    entry={phraseLookup.entry}
+                    adding={phraseLookup.adding}
+                    addedToDeck={phraseLookup.addedToDeck}
+                    onPlayAudio={(w) => void playWordAudio(w, 'uk')}
+                    onAddToDeck={() => void phraseLookup.addSelectedToDeck()}
+                    onClose={phraseLookup.clear}
+                  />
+                )}
+
                 {question.exampleEn && (
                   <div className="flex flex-col gap-0.5">
                     <div className="text-[12px] text-slate-200 italic">
@@ -636,7 +681,15 @@ export const PracticePage: React.FC = () => {
                 )}
                 {question.collocation && (
                   <div className="text-[11.5px] text-indigo-200">
-                    Collocation: <span className="font-medium">{question.collocation}</span>
+                    Collocation:{' '}
+                    <span className="font-medium">
+                      <ClickablePhraseText
+                        text={question.collocation}
+                        selectedToken={phraseLookup.selectedToken}
+                        onSelectToken={phraseLookup.selectToken}
+                        allowSingleWord={true}
+                      />
+                    </span>
                   </div>
                 )}
               </div>

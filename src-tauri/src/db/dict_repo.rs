@@ -120,24 +120,187 @@ pub fn seed_offline_dict_on_separate_connection(db_path: &Path) -> Result<usize,
     seed_offline_dict_if_empty(&conn)
 }
 
-/// Generates basic English lemma candidates when user copies an inflected form (e.g., "strategies" -> "strategy", "improving" -> "improve").
+fn normalize_ipa(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with('/') && !trimmed.ends_with('/') {
+        format!("{trimmed}/")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+struct StaticDictSupplement {
+    headword: &'static str,
+    pos: &'static str,
+    ipa_uk: &'static str,
+    ipa_us: &'static str,
+    meaning_vi: &'static str,
+}
+
+/// Clean modern Vietnamese definitions & Oxford IPA for high-frequency function words
+/// so clicking particles inside phrases (e.g., "a", "an", "the", "for", "off") shows
+/// natural learner-friendly meanings instead of archaic/rare dictionary senses.
+const FUNCTION_WORD_OVERRIDES: &[StaticDictSupplement] = &[
+    StaticDictSupplement { headword: "a", pos: "art", ipa_uk: "/ə, eɪ/", ipa_us: "/ə, eɪ/", meaning_vi: "một (mạo từ không xác định)" },
+    StaticDictSupplement { headword: "an", pos: "art", ipa_uk: "/ən, æn/", ipa_us: "/ən, æn/", meaning_vi: "một (mạo từ đứng trước nguyên âm)" },
+    StaticDictSupplement { headword: "the", pos: "art", ipa_uk: "/ðə, ðiː/", ipa_us: "/ðə, ðiː/", meaning_vi: "cái, người, điều (mạo từ xác định)" },
+    StaticDictSupplement { headword: "of", pos: "prep", ipa_uk: "/ɒv, əv/", ipa_us: "/ʌv, əv/", meaning_vi: "của, về, thuộc về" },
+    StaticDictSupplement { headword: "in", pos: "prep", ipa_uk: "/ɪn/", ipa_us: "/ɪn/", meaning_vi: "trong, ở trong, vào trong" },
+    StaticDictSupplement { headword: "on", pos: "prep", ipa_uk: "/ɒn/", ipa_us: "/ɑːn/", meaning_vi: "trên, về, tiếp tục (trong cụm động từ)" },
+    StaticDictSupplement { headword: "to", pos: "prep", ipa_uk: "/tuː, tə/", ipa_us: "/tuː, tə/", meaning_vi: "đến, tới, để, đối với" },
+    StaticDictSupplement { headword: "for", pos: "prep", ipa_uk: "/fɔː, fə/", ipa_us: "/fɔːr, fər/", meaning_vi: "cho, dành cho, vì, trong khoảng (thời gian)" },
+    StaticDictSupplement { headword: "up", pos: "adv", ipa_uk: "/ʌp/", ipa_us: "/ʌp/", meaning_vi: "lên, tăng lên, hoàn toàn (trong cụm động từ)" },
+    StaticDictSupplement { headword: "out", pos: "adv", ipa_uk: "/aʊt/", ipa_us: "/aʊt/", meaning_vi: "ra ngoài, cạn kiệt, hoàn toàn" },
+    StaticDictSupplement { headword: "off", pos: "adv", ipa_uk: "/ɒf/", ipa_us: "/ɔːf/", meaning_vi: "rời khỏi, tắt, ngưng, bớt đi" },
+    StaticDictSupplement { headword: "down", pos: "adv", ipa_uk: "/daʊn/", ipa_us: "/daʊn/", meaning_vi: "xuống, giảm xuống, ghi lại" },
+    StaticDictSupplement { headword: "into", pos: "prep", ipa_uk: "/ˈɪn.tuː/", ipa_us: "/ˈɪn.tuː/", meaning_vi: "vào trong, chuyển thành" },
+    StaticDictSupplement { headword: "about", pos: "prep", ipa_uk: "/əˈbaʊt/", ipa_us: "/əˈbaʊt/", meaning_vi: "về, khoảng chừng, xung quanh" },
+    StaticDictSupplement { headword: "with", pos: "prep", ipa_uk: "/wɪð/", ipa_us: "/wɪð/", meaning_vi: "với, cùng với, bằng" },
+    StaticDictSupplement { headword: "over", pos: "prep", ipa_uk: "/ˈəʊ.vər/", ipa_us: "/ˈoʊ.vɚ/", meaning_vi: "qua, vượt qua, hơn, trên" },
+    StaticDictSupplement { headword: "away", pos: "adv", ipa_uk: "/əˈweɪ/", ipa_us: "/əˈweɪ/", meaning_vi: "đi xa, rời đi, mất đi" },
+    StaticDictSupplement { headword: "back", pos: "adv", ipa_uk: "/bæk/", ipa_us: "/bæk/", meaning_vi: "trở lại, quay lại, phía sau; lưng" },
+    StaticDictSupplement { headword: "through", pos: "prep", ipa_uk: "/θruː/", ipa_us: "/θruː/", meaning_vi: "qua, xuyên qua, thông qua, suốt" },
+];
+
+/// Curated IELTS phrase-constituent supplements covering words absent from the base 45k dict
+/// so clicking ANY word inside multi-word phrases & collocations resolves cleanly offline.
+const PHRASE_TOKEN_SUPPLEMENTS: &[StaticDictSupplement] = &[
+    StaticDictSupplement { headword: "awareness", pos: "noun", ipa_uk: "/əˈweə.nəs/", ipa_us: "/əˈwer.nəs/", meaning_vi: "nhận thức, sự hiểu biết, ý thức" },
+    StaticDictSupplement { headword: "affordable", pos: "adj", ipa_uk: "/əˈfɔː.də.bəl/", ipa_us: "/əˈfɔːr.də.bəl/", meaning_vi: "giá cả phải chăng, vừa túi tiền" },
+    StaticDictSupplement { headword: "biodiversity", pos: "noun", ipa_uk: "/ˌbaɪ.əʊ.daɪˈvɜː.sə.ti/", ipa_us: "/ˌbaɪ.oʊ.daɪˈvɝː.sə.t̬i/", meaning_vi: "đa dạng sinh học" },
+    StaticDictSupplement { headword: "healthcare", pos: "noun", ipa_uk: "/ˈhelθ.keər/", ipa_us: "/ˈhelθ.ker/", meaning_vi: "chăm sóc sức khỏe, y tế" },
+    StaticDictSupplement { headword: "lifestyle", pos: "noun", ipa_uk: "/ˈlaɪf.staɪl/", ipa_us: "/ˈlaɪf.staɪl/", meaning_vi: "lối sống, phong cách sống" },
+    StaticDictSupplement { headword: "lifelong", pos: "adj", ipa_uk: "/ˈlaɪf.lɒŋ/", ipa_us: "/ˈlaɪf.lɑːŋ/", meaning_vi: "suốt đời, cả đời" },
+    StaticDictSupplement { headword: "literacy", pos: "noun", ipa_uk: "/ˈlɪt.ər.ə.si/", ipa_us: "/ˈlɪt̬.ɚ.ə.si/", meaning_vi: "khả năng đọc viết, trình độ học vấn" },
+    StaticDictSupplement { headword: "workforce", pos: "noun", ipa_uk: "/ˈwɜːk.fɔːs/", ipa_us: "/ˈwɝːk.fɔːrs/", meaning_vi: "lực lượng lao động, đội ngũ nhân sự" },
+    StaticDictSupplement { headword: "fulfillment", pos: "noun", ipa_uk: "/fʊlˈfɪl.mənt/", ipa_us: "/fʊlˈfɪl.mənt/", meaning_vi: "sự hoàn thành, sự thỏa mãn, viên mãn" },
+    StaticDictSupplement { headword: "increasingly", pos: "adv", ipa_uk: "/ɪnˈkriː.sɪŋ.li/", ipa_us: "/ɪnˈkriː.sɪŋ.li/", meaning_vi: "ngày càng, càng lúc càng" },
+    StaticDictSupplement { headword: "someone", pos: "pron", ipa_uk: "/ˈsʌm.wʌn/", ipa_us: "/ˈsʌm.wʌn/", meaning_vi: "ai đó, một người nào đó" },
+    StaticDictSupplement { headword: "teacher", pos: "noun", ipa_uk: "/ˈtiː.tʃər/", ipa_us: "/ˈtiː.tʃɚ/", meaning_vi: "giáo viên, thầy/cô giáo" },
+    StaticDictSupplement { headword: "therapy", pos: "noun", ipa_uk: "/ˈθer.ə.pi/", ipa_us: "/ˈθer.ə.pi/", meaning_vi: "liệu pháp, sự điều trị tâm lý/y học" },
+    StaticDictSupplement { headword: "luggage", pos: "noun", ipa_uk: "/ˈlʌɡ.ɪdʒ/", ipa_us: "/ˈlʌɡ.ɪdʒ/", meaning_vi: "hành lý" },
+    StaticDictSupplement { headword: "kitchen", pos: "noun", ipa_uk: "/ˈkɪtʃ.ən/", ipa_us: "/ˈkɪtʃ.ən/", meaning_vi: "nhà bếp, phòng bếp" },
+    StaticDictSupplement { headword: "syndrome", pos: "noun", ipa_uk: "/ˈsɪn.drəʊm/", ipa_us: "/ˈsɪn.droʊm/", meaning_vi: "hội chứng" },
+    StaticDictSupplement { headword: "wavelength", pos: "noun", ipa_uk: "/ˈweɪv.leŋθ/", ipa_us: "/ˈweɪv.leŋθ/", meaning_vi: "bước sóng; sự đồng điệu trong suy nghĩ" },
+    StaticDictSupplement { headword: "maternity", pos: "noun", ipa_uk: "/məˈtɜː.nə.ti/", ipa_us: "/məˈtɝː.nə.t̬i/", meaning_vi: "thai sản, thiên chức làm mẹ" },
+    StaticDictSupplement { headword: "postage", pos: "noun", ipa_uk: "/ˈpəʊ.stɪdʒ/", ipa_us: "/ˈpoʊ.stɪdʒ/", meaning_vi: "cước phí bưu điện" },
+    StaticDictSupplement { headword: "preview", pos: "noun", ipa_uk: "/ˈpriː.vjuː/", ipa_us: "/ˈpriː.vjuː/", meaning_vi: "xem trước, bản giới thiệu trước" },
+    StaticDictSupplement { headword: "pros", pos: "noun", ipa_uk: "/prəʊz/", ipa_us: "/proʊz/", meaning_vi: "ưu điểm, mặt tích cực (trong pros and cons)" },
+    StaticDictSupplement { headword: "rainbow", pos: "noun", ipa_uk: "/ˈreɪn.bəʊ/", ipa_us: "/ˈreɪn.boʊ/", meaning_vi: "cầu vồng" },
+    StaticDictSupplement { headword: "razor", pos: "noun", ipa_uk: "/ˈreɪ.zər/", ipa_us: "/ˈreɪ.zɚ/", meaning_vi: "dao cạo" },
+    StaticDictSupplement { headword: "saucer", pos: "noun", ipa_uk: "/ˈsɔː.sər/", ipa_us: "/ˈsɑː.sɚ/", meaning_vi: "đĩa lót tách; đĩa bay (flying saucer)" },
+    StaticDictSupplement { headword: "shyness", pos: "noun", ipa_uk: "/ˈʃaɪ.nəs/", ipa_us: "/ˈʃaɪ.nəs/", meaning_vi: "sự nhút nhát, sự e thẹn" },
+    StaticDictSupplement { headword: "smokeless", pos: "adj", ipa_uk: "/ˈsməʊk.ləs/", ipa_us: "/ˈsmoʊk.ləs/", meaning_vi: "không khói" },
+    StaticDictSupplement { headword: "sorrowful", pos: "adj", ipa_uk: "/ˈsɒr.əʊ.fəl/", ipa_us: "/ˈsɑːr.oʊ.fəl/", meaning_vi: "đau buồn, sầu khổ" },
+    StaticDictSupplement { headword: "plentiful", pos: "adj", ipa_uk: "/ˈplen.tɪ.fəl/", ipa_us: "/ˈplen.t̬ɪ.fəl/", meaning_vi: "dồi dào, phong phú, nhiều" },
+    StaticDictSupplement { headword: "poet", pos: "noun", ipa_uk: "/ˈpəʊ.ɪt/", ipa_us: "/ˈpoʊ.ət/", meaning_vi: "nhà thơ, thi sĩ" },
+    StaticDictSupplement { headword: "teddy", pos: "noun", ipa_uk: "/ˈted.i/", ipa_us: "/ˈted.i/", meaning_vi: "gấu bông (teddy bear)" },
+    StaticDictSupplement { headword: "photo", pos: "noun", ipa_uk: "/ˈfəʊ.təʊ/", ipa_us: "/ˈfoʊ.t̬oʊ/", meaning_vi: "bức ảnh, ảnh chụp" },
+    StaticDictSupplement { headword: "liner", pos: "noun", ipa_uk: "/ˈlaɪ.nər/", ipa_us: "/ˈlaɪ.nɚ/", meaning_vi: "tàu chở khách lớn, máy bay chở khách; lớp lót" },
+    StaticDictSupplement { headword: "amino", pos: "adj", ipa_uk: "/əˈmiː.nəʊ/", ipa_us: "/əˈmiː.noʊ/", meaning_vi: "axit amin (hóa sinh)" },
+    StaticDictSupplement { headword: "bubonic", pos: "adj", ipa_uk: "/bjuːˈbɒn.ɪk/", ipa_us: "/bjuːˈbɑː.nɪk/", meaning_vi: "thuộc bệnh dịch hạch (bubonic plague)" },
+    StaticDictSupplement { headword: "unrivalled", pos: "adj", ipa_uk: "/ʌnˈraɪ.vəld/", ipa_us: "/ʌnˈraɪ.vəld/", meaning_vi: "không gì sánh bằng, vô song" },
+    StaticDictSupplement { headword: "non", pos: "prefix", ipa_uk: "/nɒn/", ipa_us: "/nɑːn/", meaning_vi: "không, phi- (tiền tố phủ định)" },
+    StaticDictSupplement { headword: "hoc", pos: "adj", ipa_uk: "/hɒk/", ipa_us: "/hɑːk/", meaning_vi: "chuyên biệt, tạm thời (trong cụm ad hoc)" },
+    StaticDictSupplement { headword: "quo", pos: "noun", ipa_uk: "/kwəʊ/", ipa_us: "/kwoʊ/", meaning_vi: "hiện trạng (trong cụm status quo)" },
+    StaticDictSupplement { headword: "versa", pos: "adv", ipa_uk: "/ˈvɜː.sə/", ipa_us: "/ˈvɝː.sə/", meaning_vi: "ngược lại (trong cụm vice versa)" },
+    StaticDictSupplement { headword: "infinitum", pos: "adv", ipa_uk: "/ˌɪn.fɪˈnaɪ.təm/", ipa_us: "/ˌɪn.fɪˈnaɪ.t̬əm/", meaning_vi: "vô tận, mãi mãi (trong cụm ad infinitum)" },
+    StaticDictSupplement { headword: "toto", pos: "adv", ipa_uk: "/ˈtəʊ.təʊ/", ipa_us: "/ˈtoʊ.t̬oʊ/", meaning_vi: "hoàn toàn, toàn bộ (trong cụm in toto)" },
+    StaticDictSupplement { headword: "sequitur", pos: "noun", ipa_uk: "/ˈsek.wɪ.tər/", ipa_us: "/ˈsek.wɪ.t̬ɚ/", meaning_vi: "suy luận logic (trong cụm non sequitur)" },
+    StaticDictSupplement { headword: "redbreast", pos: "noun", ipa_uk: "/ˈred.brest/", ipa_us: "/ˈred.brest/", meaning_vi: "chim cổ đỏ" },
+];
+
+const IRREGULAR_LEMMAS: &[(&str, &str)] = &[
+    ("is", "be"), ("are", "be"), ("am", "be"), ("was", "be"), ("were", "be"), ("been", "be"),
+    ("made", "make"), ("fed", "feed"), ("lit", "light"), ("written", "write"), ("wrote", "write"),
+    ("taken", "take"), ("took", "take"), ("given", "give"), ("gave", "give"),
+    ("driven", "drive"), ("drove", "drive"), ("held", "hold"), ("built", "build"),
+    ("kept", "keep"), ("led", "lead"), ("paid", "pay"), ("met", "meet"),
+    ("broken", "break"), ("broke", "break"), ("chosen", "choose"), ("chose", "choose"),
+    ("drawn", "draw"), ("drew", "draw"), ("fallen", "fall"), ("fell", "fall"),
+    ("grown", "grow"), ("grew", "grow"), ("known", "know"), ("knew", "know"),
+    ("seen", "see"), ("saw", "see"), ("shown", "show"), ("spoken", "speak"), ("spoke", "speak"),
+    ("won", "win"), ("lost", "lose"), ("found", "find"), ("told", "tell"), ("felt", "feel"),
+    ("left", "leave"), ("brought", "bring"), ("bought", "buy"), ("caught", "catch"),
+    ("taught", "teach"), ("thought", "think"), ("understood", "understand"),
+    ("spent", "spend"), ("sent", "send"), ("meant", "mean"), ("heard", "hear"),
+    ("ran", "run"), ("began", "begin"), ("begun", "begin"), ("came", "come"),
+    ("became", "become"), ("done", "do"), ("did", "do"), ("had", "have"),
+    ("went", "go"), ("gone", "go"), ("stood", "stand"), ("sat", "sit"), ("slept", "sleep"),
+    ("rose", "rise"), ("risen", "rise"), ("better", "good"), ("best", "good"),
+    ("worse", "bad"), ("worst", "bad"), ("further", "far"), ("farther", "far"),
+    ("less", "little"), ("least", "little"), ("children", "child"), ("men", "man"),
+    ("women", "woman"), ("people", "person"), ("feet", "foot"), ("teeth", "tooth"),
+];
+
+fn supplement_to_dto(
+    conn: &Connection,
+    sup: &StaticDictSupplement,
+) -> Result<QuickDictEntryDto, DbError> {
+    let wid: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM words WHERE LOWER(lemma) = ?1 LIMIT 1",
+            params![sup.headword],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(QuickDictEntryDto {
+        source: "offline_dict".to_string(),
+        word_id: wid,
+        headword: sup.headword.to_string(),
+        pos: sup.pos.to_string(),
+        ipa_uk: sup.ipa_uk.to_string(),
+        ipa_us: sup.ipa_us.to_string(),
+        meaning_vi: sup.meaning_vi.to_string(),
+        meaning_detail: String::new(),
+        example_en: String::new(),
+        collocation: String::new(),
+        stage: None,
+        cefr_ref: None,
+        topic: None,
+        in_learning_deck: wid.is_some(),
+    })
+}
+
+/// Generates basic English lemma candidates when user clicks or copies an inflected form
+/// (e.g., "strategies" -> "strategy", "improving" -> "improve", "driver's" -> "driver", "made" -> "make").
 pub fn candidate_lemmas(query: &str) -> Vec<String> {
-    let q = query.trim().to_lowercase();
+    let trimmed = query
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’' && c != '-');
+    let q = trimmed.replace('’', "'").to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
     let mut out = vec![q.clone()];
     let mut push_unique = |s: String| {
-        if s.len() >= 2 && !out.contains(&s) {
+        if !s.is_empty() && !out.contains(&s) {
             out.push(s);
         }
     };
 
+    if let Some(stem) = q.strip_suffix("'s") {
+        if stem.len() >= 2 {
+            push_unique(stem.to_string());
+        }
+    }
+    if let Some((_, base)) = IRREGULAR_LEMMAS.iter().find(|(form, _)| *form == q.as_str()) {
+        push_unique((*base).to_string());
+    }
     if q.ends_with("ies") && q.len() > 4 {
         push_unique(format!("{}y", &q[..q.len() - 3]));
     }
     if q.ends_with("ied") && q.len() > 4 {
         push_unique(format!("{}y", &q[..q.len() - 3]));
+    }
+    if q.ends_with("ier") && q.len() > 4 {
+        push_unique(format!("{}y", &q[..q.len() - 3]));
+    }
+    if q.ends_with("iest") && q.len() > 5 {
+        push_unique(format!("{}y", &q[..q.len() - 4]));
     }
     if q.ends_with("es") && q.len() > 3 {
         push_unique(q[..q.len() - 2].to_string());
@@ -160,6 +323,25 @@ pub fn candidate_lemmas(query: &str) -> Vec<String> {
         if stem.len() >= 2 && stem.as_bytes()[stem.len() - 1] == stem.as_bytes()[stem.len() - 2] {
             push_unique(stem[..stem.len() - 1].to_string());
         }
+    }
+    if q.ends_with("er") && q.len() > 4 {
+        let stem = &q[..q.len() - 2];
+        push_unique(stem.to_string());
+        push_unique(format!("{stem}e"));
+        if stem.len() >= 2 && stem.as_bytes()[stem.len() - 1] == stem.as_bytes()[stem.len() - 2] {
+            push_unique(stem[..stem.len() - 1].to_string());
+        }
+    }
+    if q.ends_with("est") && q.len() > 5 {
+        let stem = &q[..q.len() - 3];
+        push_unique(stem.to_string());
+        push_unique(format!("{stem}e"));
+        if stem.len() >= 2 && stem.as_bytes()[stem.len() - 1] == stem.as_bytes()[stem.len() - 2] {
+            push_unique(stem[..stem.len() - 1].to_string());
+        }
+    }
+    if q.contains("ll") {
+        push_unique(q.replacen("ll", "l", 1));
     }
     out
 }
@@ -214,8 +396,8 @@ fn find_exact_in_dict(conn: &Connection, cand_lower: &str) -> Result<Option<Quic
                     word_id: wid,
                     headword: r.get(0)?,
                     pos: r.get(1)?,
-                    ipa_uk: r.get(2)?,
-                    ipa_us: r.get(3)?,
+                    ipa_uk: normalize_ipa(&r.get::<_, String>(2)?),
+                    ipa_us: normalize_ipa(&r.get::<_, String>(3)?),
                     meaning_vi: r.get(4)?,
                     meaning_detail: r.get(5)?,
                     example_en: r.get(6)?,
@@ -252,17 +434,34 @@ pub fn lookup_quick_dictionary(
     let cands = candidate_lemmas(&query);
     let mut exact: Option<QuickDictEntryDto> = None;
 
-    // 1. Prefer IELTS curated deck first, then 45k offline reference dictionary
-    for c in &cands {
-        if let Some(hit) = find_exact_in_words(conn, c)? {
-            exact = Some(hit);
-            break;
+    // 0. Modern learner-friendly overrides for core articles & prepositions ("a", "an", "the", "for", "off"...)
+    if let Some(first) = cands.first() {
+        if let Some(sup) = FUNCTION_WORD_OVERRIDES.iter().find(|s| s.headword == first.as_str()) {
+            exact = Some(supplement_to_dto(conn, sup)?);
+        }
+    }
+
+    // 1. Prefer IELTS curated deck first, then 45k offline reference dictionary, then curated supplements
+    if exact.is_none() {
+        for c in &cands {
+            if let Some(hit) = find_exact_in_words(conn, c)? {
+                exact = Some(hit);
+                break;
+            }
         }
     }
     if exact.is_none() {
         for c in &cands {
             if let Some(hit) = find_exact_in_dict(conn, c)? {
                 exact = Some(hit);
+                break;
+            }
+        }
+    }
+    if exact.is_none() {
+        for c in &cands {
+            if let Some(sup) = PHRASE_TOKEN_SUPPLEMENTS.iter().find(|s| s.headword == c.as_str()) {
+                exact = Some(supplement_to_dto(conn, sup)?);
                 break;
             }
         }
@@ -595,5 +794,33 @@ mod tests {
         // Regression test: FTS5 reserved keywords (NOT / AND / OR) must not fail lookup
         let fts_safe = lookup_quick_dictionary(&conn, "NOT OR").expect("quoted fts5 lookup");
         assert_eq!(fts_safe.query, "NOT OR");
+    }
+
+    #[test]
+    fn test_phrase_token_lookup_covers_awareness_irregulars_and_function_words() {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        run_migrations(&conn).expect("migrations");
+        seed_offline_dict_if_empty(&conn).expect("seed 45k dict");
+
+        // Exact user example: "raise public awareness"
+        for tok in ["raise", "public", "awareness"] {
+            let res = lookup_quick_dictionary(&conn, tok).expect("lookup phrase token");
+            let hit = res.exact.unwrap_or_else(|| panic!("expected hit for '{tok}'"));
+            assert!(!hit.meaning_vi.is_empty(), "empty meaning for '{tok}'");
+            assert!(hit.ipa_uk.starts_with('/') && hit.ipa_uk.ends_with('/'), "invalid ipa for '{tok}': {}", hit.ipa_uk);
+        }
+
+        // Irregulars, possessives & comparatives
+        for tok in ["driver's", "broader", "made", "written", "is", "fed", "lit", "biodiversity", "healthcare"] {
+            let res = lookup_quick_dictionary(&conn, tok).expect("lookup inflected token");
+            let hit = res.exact.unwrap_or_else(|| panic!("expected hit for '{tok}'"));
+            assert!(!hit.meaning_vi.is_empty(), "empty meaning for '{tok}'");
+        }
+
+        // Function words use clean modern article/preposition Vietnamese meanings
+        let a_hit = lookup_quick_dictionary(&conn, "a").expect("lookup a").exact.expect("hit a");
+        assert!(a_hit.meaning_vi.contains("mạo từ"), "unexpected meaning for 'a': {}", a_hit.meaning_vi);
+        let the_hit = lookup_quick_dictionary(&conn, "the").expect("lookup the").exact.expect("hit the");
+        assert!(the_hit.ipa_uk.ends_with('/'), "unclosed ipa for 'the': {}", the_hit.ipa_uk);
     }
 }
